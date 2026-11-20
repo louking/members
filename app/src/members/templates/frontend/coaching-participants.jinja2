@@ -1,0 +1,148 @@
+{% extends "layout.jinja2" %}
+{% block pagename %}
+    {{ pagename }}
+{% endblock %}
+{% block css %}
+<style>
+.coaching-demo-banner {
+    background: #fff3cd;
+    border: 1px solid #e0c36c;
+    padding: 8px 12px;
+    margin: 8px 0;
+    max-width: 640px;
+}
+.coaching-programs {
+    margin: 8px 0;
+}
+.coaching-programs a {
+    display: inline-block;
+    padding: 6px 10px;
+    margin: 0 4px 4px 0;
+    border: 1px solid #999;
+    border-radius: 4px;
+    text-decoration: none;
+}
+.coaching-programs a.selected {
+    background: #1c4587;
+    border-color: #1c4587;
+    color: white;
+}
+#coaching-filter {
+    font-size: 16px;  /* 16px keeps iOS from zooming in on focus */
+    padding: 8px;
+    width: 100%;
+    max-width: 640px;
+    box-sizing: border-box;
+    margin: 8px 0;
+}
+.coaching-participants {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    max-width: 640px;
+}
+.coaching-participant {
+    border-bottom: 1px solid #ddd;
+    padding: 10px 0;
+    /* number, call, text columns line up across every participant */
+    display: grid;
+    grid-template-columns: 9.5em auto auto 1fr;
+    align-items: center;
+    gap: 6px 8px;
+}
+.coaching-name, .coaching-emergency-name, .coaching-bad-phone {
+    grid-column: 1 / -1;
+}
+.coaching-name {
+    font-size: 18px;
+    font-weight: bold;
+}
+.coaching-number {
+    font-variant-numeric: tabular-nums;
+}
+.coaching-emergency {
+    display: contents;
+}
+.coaching-emergency-name, .coaching-emergency .coaching-number {
+    font-size: 14px;
+    color: #555;
+}
+.coaching-button {
+    display: inline-block;
+    padding: 8px 16px;
+    border-radius: 4px;
+    background: #1c4587;
+    color: white;
+    text-decoration: none;
+    font-size: 16px;
+    text-align: center;
+}
+.coaching-button.text {
+    background: #38761d;
+}
+.coaching-bad-phone {
+    color: #a61c00;
+}
+</style>
+{% endblock %}
+{% block scripts %}
+<script type="text/javascript">
+$(function() {
+    // filter the participant list by name as the coach types
+    $('#coaching-filter').on('input', function() {
+        var term = $(this).val().toLowerCase();
+        $('.coaching-participant').each(function() {
+            $(this).toggle($(this).data('name').toLowerCase().indexOf(term) !== -1);
+        });
+    });
+});
+</script>
+{% endblock %}
+{% block body %}
+{% autoescape true %}
+    <div class="coaching-demo-banner">
+        Demo only. These are made-up people and phone numbers in the 555-01xx range, which don't reach anyone.
+        <a href="{{ url_for('frontend.coachingparticipantscsv', interest=g.interest) }}">Download the demo data (CSV)</a>
+    </div>
+
+    <div class="coaching-programs">
+        {% for p in programs %}
+            <a href="{{ url_for('frontend.coachingparticipants', interest=g.interest, program=p.slug) }}"
+               {% if p.name == program %}class="selected"{% endif %}>{{ p.name }}</a>
+        {% endfor %}
+    </div>
+
+    <input id="coaching-filter" type="search" placeholder="Filter by name" autocomplete="off">
+
+    {# number, Call, Text in the grid's first three columns; a bad number spans the row #}
+    {% macro phone_cells(links) %}
+        {% if links.tel %}
+            <span class="coaching-number">{{ links.display }}</span>
+            <a class="coaching-button" href="{{ links.tel }}">Call</a>
+            <a class="coaching-button text" href="{{ links.sms }}">Text</a>
+            <span></span>
+        {% else %}
+            {% if links.raw %}
+                <span class="coaching-bad-phone">{{ links.raw }} (not a valid number)</span>
+            {% else %}
+                <span class="coaching-bad-phone">No phone given</span>
+            {% endif %}
+        {% endif %}
+    {% endmacro %}
+
+    <ul class="coaching-participants">
+        {% for participant in participants %}
+            <li class="coaching-participant" data-name="{{ participant.name }}">
+                <div class="coaching-name">{{ participant.name }}</div>
+                {{ phone_cells(participant.phone) }}
+                {% if participant.emergency_phone %}
+                    <div class="coaching-emergency-name">Emergency: {{ participant.emergency_name }}</div>
+                    <span class="coaching-emergency">{{ phone_cells(participant.emergency_phone) }}</span>
+                {% else %}
+                    <div class="coaching-emergency-name">Emergency: none given</div>
+                {% endif %}
+            </li>
+        {% endfor %}
+    </ul>
+{% endautoescape %}
+{% endblock %}

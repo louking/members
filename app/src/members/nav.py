@@ -205,6 +205,11 @@ def nav_menu():
                 racingteam_admin_view(racingteamadmin, 'Date Range', 'admin.rt_daterange', prelink='Racing Team', interest=g.interest)
                 racingteam_admin_view(racingteamadmin, 'Config', 'admin.rt_config', prelink='Racing Team', interest=g.interest)
 
+            # coaching -- public while it only shows demo data, see #749
+            coaching = Subgroup('Coaching')
+            navbar.items.append(coaching)
+            coaching.items.append(View('Participant Contacts (demo)', 'frontend.coachingparticipants', interest=g.interest))
+
         # superadmin stuff
         if current_user.has_role(ROLE_SUPER_ADMIN):
             userroles = Subgroup('Super')
@@ -236,6 +241,11 @@ def nav_menu():
             navbar.items.append(usermemberssviews)
             usermemberssviews.items.append(View('Registered Members', 'frontend.members', interest=g.interest))
             usermemberssviews.items.append(View('Membership Stats', 'frontend.membershipstats', interest=g.interest))
+
+            # coaching -- public while it only shows demo data, see #749
+            coaching = Subgroup('Coaching')
+            navbar.items.append(coaching)
+            coaching.items.append(View('Participant Contacts (demo)', 'frontend.coachingparticipants', interest=g.interest))
 
     # common items
     if g.interest:
