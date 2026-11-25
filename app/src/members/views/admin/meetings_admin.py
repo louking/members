@@ -1007,8 +1007,8 @@ def meeting_childrowoptions():
                 },
                 'inline': {
                     # uses name field as key; value is used for editor.inline() options
-                    'attended': {'submitOnBlur': True},
-                    'attend_type': {'submitOnBlur': True},
+                    'attended': {'onBlur': 'submit'},
+                    'attend_type': {'onBlur': 'submit'},
                 },
                 'updatedtopts': {
                     # 'dom': 'Bfrt',

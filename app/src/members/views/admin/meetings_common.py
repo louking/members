@@ -1143,7 +1143,7 @@ motions_childelementargs = ChildElementArgs(
              },
              'inline': {
                  # uses name field as key; value is used for editor.inline() options
-                 'vote': {'submitOnBlur': True}
+                 'vote': {'onBlur': 'submit'}
              },
              'updatedtopts': {
                 # 'dom': 'Bfrt',
