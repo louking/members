@@ -4,10 +4,12 @@
 # stdlib
 import json
 import random
+import re
 import time
 from pathlib import Path
 
 # pypi
+import requests
 from flask import current_app, g
 from fluent_discourse import Discourse, DiscourseError
 from fasteners import InterProcessLock
@@ -73,6 +75,58 @@ INVITE_EXPIRY_SPREAD_DAYS = 30
 # more. The endpoint ignores sort.
 CLUB_MEMBERS_PER_PAGE = 2500
 CLUB_MEMBERS_FILTER_MARGIN = timedelta(days=1)
+
+# syncclub-new runs every few minutes. A RunSignup failure is logged at ERROR on
+# every run, but the command only fails (so cron mails) once there has been no
+# successful run for this long, and only once per outage (#757)
+RSU_FAILURE_REPORT_AFTER = timedelta(hours=1)
+
+
+class RsuResponseError(RuntimeError):
+    """RunSignup request failed or returned something other than the expected JSON"""
+
+
+def _redact_rsu(text):
+    """remove RunSignup credentials from text that goes to the log or cron mail
+
+    The credentials are query parameters, so a requests exception message or an
+    error page that echoes the URL would otherwise carry them.
+    """
+    text = re.sub(r'(api_key|api_secret|rsu_api_reg)=[^&\s\'"<>]*', r'\1=***', text)
+    for key in ('RSU_KEY', 'RSU_SECRET', 'RSU_API_REG_TOKEN', 'RSU_API_REG_SECRET'):
+        value = current_app.config.get(key)
+        if value:
+            text = text.replace(str(value), '***')
+    return text
+
+
+def _rsu_get(endpoint, what):
+    """send a RunSignup GET and return the decoded JSON body
+
+    :param endpoint: fluent client request, e.g. rsu.club._(id).members.params({...})
+    :param what: short description of the request, for the error message
+    :raises RsuResponseError: the request failed, the status isn't 2xx, the body
+        isn't JSON, or the body is a RunSignup error object
+    """
+    def snippet(text):
+        text = _redact_rsu(' '.join((text or '').split()))
+        return text[:200] if text else '(empty body)'
+
+    try:
+        resp = endpoint.get()
+    except requests.RequestException as e:
+        raise RsuResponseError(f'RunSignup {what}: request failed: {_redact_rsu(str(e))}') from None
+    if not resp.ok:
+        raise RsuResponseError(f'RunSignup {what}: HTTP {resp.status_code}: {snippet(resp.text)}')
+    try:
+        data = resp.json()
+    except ValueError as e:
+        raise RsuResponseError(f'RunSignup {what}: HTTP {resp.status_code}, response is not JSON: '
+                               f'{snippet(resp.text)}') from e
+    # RunSignup reports some errors as {"error": {...}} with a 200 status
+    if isinstance(data, dict) and 'error' in data:
+        raise RsuResponseError(f'RunSignup {what}: error response: {_redact_rsu(str(data["error"]))}')
+    return data
 
 
 class _RateLimiter:
@@ -331,7 +385,8 @@ class RsuRaceSyncManager(SyncManager):
         
         :rtype: dict of service user records, indexed by email"""
         # https://runsignup.com/API/race/:race_id/GET
-        events = self.rsu.race._(self.raceid).params({'most_recent_events_only': 'T'}).get().json()['race']['events']
+        events = _rsu_get(self.rsu.race._(self.raceid).params({'most_recent_events_only': 'T'}),
+                          f'race {self.raceid}')['race']['events']
         if not events:
             return {}
         
@@ -345,8 +400,9 @@ class RsuRaceSyncManager(SyncManager):
         while True:
             # https://runsignup.com/API/race/:race_id/participants/GET
             current_app.logger.debug(f'{self.get_users_from_service.__qualname__}(): retrieving event {event_id} participants page {page}')
-            resp = self.rsu.race._(self.raceid).participants.params({'event_id': event_id, 'page':page}).get()
-            pageparticipants = resp.json()[0].pop('participants', [])
+            resp = _rsu_get(self.rsu.race._(self.raceid).participants.params({'event_id': event_id, 'page':page}),
+                            f'race {self.raceid} participants page {page}')
+            pageparticipants = resp[0].pop('participants', [])
             
             # jump out of loop if we're done
             if not pageparticipants:
@@ -389,8 +445,9 @@ class RsuClubSyncManager(SyncManager):
         while True:
             # https://runsignup.com/API/club/:club_id/members/GET
             current_app.logger.debug(f'{self.get_users_from_service.__qualname__}(): retrieving club {self.clubid} members page {page}')
-            resp = self.rsu.club._(self.clubid).members.params({'current_members_only': 'T', 'page':page}).get()
-            pagemembers = resp.json().pop('club_members', [])
+            resp = _rsu_get(self.rsu.club._(self.clubid).members.params({'current_members_only': 'T', 'page':page}),
+                            f'club {self.clubid} members page {page}')
+            pagemembers = resp.pop('club_members', [])
             
             # jump out of loop if we're done
             if not pagemembers:
@@ -915,6 +972,11 @@ class RsuClubNewMembersCommunitySyncManager(RsuClubCommunitySyncManager):
     before the last run (see CLUB_MEMBERS_FILTER_MARGIN). The membership_id test still
     decides who is new, so the filter only makes the fetch smaller.
 
+    A RunSignup failure on a routine run is logged at ERROR and the run returns
+    with counts['failed'] set. Only once no run has succeeded for
+    RSU_FAILURE_REPORT_AFTER does import_new() raise, so cron mails, and then only
+    once until a run succeeds again (#757).
+
     A run with no new members makes one RunSignup call and no Discourse calls. When
     there are new members, it fetches only what those members need: the group id,
     the email lookup, each matched account's record (for its username and groups),
@@ -947,8 +1009,9 @@ class RsuClubNewMembersCommunitySyncManager(RsuClubCommunitySyncManager):
             }
             if registered_after is not None:
                 params['registered_after_timestamp'] = registered_after
-            resp = self.rsu.club._(self.clubid).members.params(params).get()
-            pagemembers = resp.json().pop('club_members', [])
+            resp = _rsu_get(self.rsu.club._(self.clubid).members.params(params),
+                            f'club {self.clubid} members page {page}')
+            pagemembers = resp.pop('club_members', [])
             members.extend(pagemembers)
             # a short page is the last one, so a normal run stops after one call
             if len(pagemembers) < CLUB_MEMBERS_PER_PAGE:
@@ -1003,10 +1066,14 @@ class RsuClubNewMembersCommunitySyncManager(RsuClubCommunitySyncManager):
         :rtype: dict with counts 'new' (members above the stored membership_id),
             'added' (accounts added to the group), 'invited' (invites created or given
             this group), 'unchanged' (already in the group or already invited to it),
-            and 'initialized' (the membership_id recorded by a first run, else None)
+            'initialized' (the membership_id recorded by a first run, else None), and
+            'failed' (True if RunSignup failed and the failure isn't being reported yet)
+        :raises RsuResponseError: RunSignup failed on a first run, a dry run, an
+            after_membership_id run, or when no run has succeeded for
+            RSU_FAILURE_REPORT_AFTER and that hasn't been reported yet
         """
         self.set_logging(debug, debugrequests)
-        counts = {'new': 0, 'added': 0, 'invited': 0, 'unchanged': 0, 'initialized': None}
+        counts = {'new': 0, 'added': 0, 'invited': 0, 'unchanged': 0, 'initialized': None, 'failed': False}
 
         self.lock = InterProcessLock(COMMUNITY_LOCKFILE)
         self.lock.acquire()
@@ -1027,7 +1094,24 @@ class RsuClubNewMembersCommunitySyncManager(RsuClubCommunitySyncManager):
                 lastchecked = state.last_checked_at.replace(tzinfo=timezone.utc)
                 registered_after = int((lastchecked - CLUB_MEMBERS_FILTER_MARGIN).timestamp())
 
-            allmembers = self.get_all_members_from_service(registered_after=registered_after)
+            try:
+                allmembers = self.get_all_members_from_service(registered_after=registered_after)
+            except RsuResponseError as e:
+                # manual runs and first runs report every failure
+                if self.dryrun or after_membership_id is not None or state is None:
+                    raise
+                now = datetime.now(timezone.utc).replace(tzinfo=None)
+                lastok = state.last_checked_at.replace(tzinfo=timezone.utc).astimezone()
+                msg = f'{e}; last successful run {lastok:%Y-%m-%d %H:%M %Z}'
+                if now - state.last_checked_at < RSU_FAILURE_REPORT_AFTER or state.failure_reported_at:
+                    current_app.logger.error(f'{self.import_new.__qualname__}(): {msg}')
+                    counts['failed'] = True
+                    return counts
+                state.failure_reported_at = now
+                db.session.commit()
+                # catch_errors logs this at ERROR and exits non-zero
+                raise RsuResponseError(msg) from e
+
             # kept at the baseline if the highest current membership has since ended
             highest = max([m['membership_id'] for m in allmembers]
                           + ([after] if after is not None else []), default=0)
@@ -1063,6 +1147,7 @@ class RsuClubNewMembersCommunitySyncManager(RsuClubCommunitySyncManager):
                 if state:
                     state.last_membership_id = highest
                     state.last_checked_at = now
+                    state.failure_reported_at = None
                 else:
                     db.session.add(RsuClubSyncState(interest=localinterest, club_id=int(self.clubid),
                                                     groupname=self.communitygroupname,

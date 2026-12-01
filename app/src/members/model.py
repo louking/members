@@ -1327,8 +1327,12 @@ class RsuClubSyncState(Base):
     club_id             = Column(Integer, nullable=False)
     groupname           = Column(String(64), nullable=False)
     last_membership_id  = Column(Integer, nullable=False)
-    # naive UTC; when the last successful run finished, for troubleshooting only
+    # naive UTC; when the last successful run finished. Sets the
+    # registered_after_timestamp filter and how long RunSignup has been failing
     last_checked_at     = Column(DateTime, nullable=False)
+    # naive UTC; when a RunSignup outage was reported (command failed, so cron
+    # mailed), so it is reported once; cleared by the next successful run (#757)
+    failure_reported_at = Column(DateTime, nullable=True)
 
     __table_args__ = (UniqueConstraint('interest_id', 'club_id', 'groupname', name='uq_rsuclubsyncstate_interest_club_group'),)
 

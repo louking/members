@@ -87,7 +87,12 @@ def syncclub_new(interest, clubid, communitygroupname, skipemail, dry_run, after
     grpmgr = RsuClubNewMembersCommunitySyncManager(interest, clubid, communitygroupname, skipemail, dryrun=dry_run)
     counts = grpmgr.import_new(after_membership_id=after_membership_id, debug=debug, debugrequests=debugrequests)
 
-    if counts['initialized'] is not None:
+    # RunSignup failed; already logged at ERROR, and import_new() raises once the
+    # failure has gone on long enough to report
+    if counts['failed']:
+        if debug:
+            print(f"{communitygroupname}: RunSignup request failed, see log")
+    elif counts['initialized'] is not None:
         print(f"{communitygroupname}: first run, " + ('would record' if dry_run else 'recorded')
               + f" highest membership_id {counts['initialized']}, no members added")
     elif debug or counts['added'] or counts['invited']:
