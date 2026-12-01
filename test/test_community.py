@@ -256,11 +256,20 @@ def discourse_config(bareapp):
     return bareapp
 
 
-def test_communitysyncmanager_import_group_adds_and_removes_members(tagsyncsetup, discourse_config, monkeypatch, tmp_path):
+@pytest.mark.parametrize('alice_email, bob_email', [
+    ('alice@example.com', 'bob@example.com'),
+    # stored emails with surrounding whitespace or capitals still match (#758)
+    ('Alice@Example.com ', ' bob@example.com '),
+])
+def test_communitysyncmanager_import_group_adds_and_removes_members(tagsyncsetup, discourse_config, monkeypatch, tmp_path,
+                                                                     alice_email, bob_email):
     '''full import_group() run: bob (existing Discourse user, not yet in group) gets
     added, alice (no Discourse account) gets a new invite, carol (in the group but no
     longer in the DB tag) gets removed -- exercises SyncManager's add/update/remove
     algorithm through its real CommunitySyncManager/DbTagCommunitySyncManager subclass'''
+    tagsyncsetup['alice'].email = alice_email
+    tagsyncsetup['bob'].email = bob_email
+    db.session.commit()
 
     invite_posts = []
 

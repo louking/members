@@ -82,6 +82,15 @@ CLUB_MEMBERS_FILTER_MARGIN = timedelta(days=1)
 RSU_FAILURE_REPORT_AFTER = timedelta(hours=1)
 
 
+def normalize_email(email):
+    """strip and lowercase an email address from a sync source
+
+    Discourse stores addresses lower case and rejects one with surrounding
+    whitespace, which some stored member emails have (#758)
+    """
+    return (email or '').strip().lower()
+
+
 class RsuResponseError(RuntimeError):
     """RunSignup request failed or returned something other than the expected JSON"""
 
@@ -410,7 +419,7 @@ class RsuRaceSyncManager(SyncManager):
             
             # collect all the participants on this page
             for p in pageparticipants:
-                participants[p['user']['email'].lower()] = p
+                participants[normalize_email(p['user']['email'])] = p
             
             # next page
             page += 1
@@ -455,7 +464,7 @@ class RsuClubSyncManager(SyncManager):
             
             # collect all the members on this page
             for m in pagemembers:
-                members[m['user']['email'].lower()] = m
+                members[normalize_email(m['user']['email'])] = m
             
             # next page
             page += 1
@@ -889,9 +898,9 @@ class RsuUserCommunitySyncManager(CommunitySyncManager):
         
         :param svcuser: record from service which contains email
         
-        :rtype: email address (lower case)
+        :rtype: email address (stripped, lower case)
         """
-        return svcuser['user']['email'].lower()
+        return normalize_email(svcuser['user']['email'])
     
 
 class DbTagCommunitySyncManager(CommunitySyncManager):
@@ -914,9 +923,9 @@ class DbTagCommunitySyncManager(CommunitySyncManager):
         
         :param svcuser: record from service which contains email
         
-        :rtype: email address
+        :rtype: email address (stripped, lower case)
         """
-        return svcuser.email
+        return normalize_email(svcuser.email)
 
     def get_users_from_service(self):
         """get users associated with a position tag from the database
@@ -928,7 +937,7 @@ class DbTagCommunitySyncManager(CommunitySyncManager):
         ondate = date.today()
 
         get_tags_users(tags, dbusers, ondate)
-        users = {user.email: user for user in dbusers}
+        users = {normalize_email(user.email): user for user in dbusers}
         current_app.logger.debug(f'{self.get_users_from_service.__qualname__}(): found {len(users)} users associated with tag "{self.tagname}"')
         
         return users
@@ -1119,7 +1128,7 @@ class RsuClubNewMembersCommunitySyncManager(RsuClubCommunitySyncManager):
             if after is None:
                 counts['initialized'] = highest
             else:
-                svcusers = {m['user']['email'].lower(): m for m in allmembers
+                svcusers = {normalize_email(m['user']['email']): m for m in allmembers
                             if m['membership_id'] > after}
                 counts['new'] = len(svcusers)
 
