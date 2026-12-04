@@ -35,6 +35,11 @@ EMERGENCY_PHONE_QUESTION = 'emergency contact phone'
 # RunSignUp participants page size
 PARTICIPANTS_PER_PAGE = 250
 
+# seconds to wait on each RunSignUp request. Coaches use the page during a run, so a
+# stalled request should end with the page's "could not get participants" message
+# rather than a long wait and the server's request timeout
+RSU_TIMEOUT = 15
+
 
 def normalize_phone(phone):
     '''
@@ -140,7 +145,7 @@ def program_event_ids(rsu, program):
     '''
     # https://runsignup.com/API/race/:race_id/GET
     race = _rsu_get(rsu.race._(program.rsu_race_id).params({'most_recent_events_only': 'F'}),
-                    f'race {program.rsu_race_id}')['race']
+                    f'race {program.rsu_race_id}', timeout=RSU_TIMEOUT)['race']
     event_ids = []
     for event in race.get('events') or []:
         # start_time is e.g., '8/11/2026 18:00'
@@ -180,7 +185,7 @@ def fetch_program_contacts(rsu, race_id, event_ids):
                             'page': page,
                             'results_per_page': PARTICIPANTS_PER_PAGE,
                             'include_questions': 'T',
-                        }), f'race {race_id} participants page {page}')
+                        }), f'race {race_id} participants page {page}', timeout=RSU_TIMEOUT)
         for event in resp:
             for p in event.get('participants') or []:
                 registrations[p['registration_id']] = p

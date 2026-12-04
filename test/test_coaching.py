@@ -12,7 +12,8 @@ import pytest
 # homegrown
 from members.coaching import (normalize_phone, display_phone, phone_links, question_answer, participant_contact,
                               fetch_program_contacts, participant_contacts_users, can_view_participant_contacts,
-                              program_is_open, open_programs, program_event_ids, PARTICIPANT_CONTACTS_TAG)
+                              program_is_open, open_programs, program_event_ids, PARTICIPANT_CONTACTS_TAG,
+                              RSU_TIMEOUT)
 from members.model import db, LocalInterest, LocalUser, Tag, Position, UserPosition, TrainingProgram
 from loutilities.user.model import Interest, User
 from loutilities.user.roles import ROLE_SUPER_ADMIN
@@ -127,6 +128,7 @@ class FakeRsu:
         self._events = events
         self._starts = starts or {}
         self.calls = []
+        self.timeouts = []
         self._path = []
         self._params = None
 
@@ -144,10 +146,11 @@ class FakeRsu:
         self._params = params
         return self
 
-    def get(self):
+    def get(self, timeout=None):
         path, params = '.'.join(self._path), self._params
         self._path, self._params = [], None
         self.calls.append((path, params))
+        self.timeouts.append(timeout)
         if path.endswith('participants'):
             per_page = params['results_per_page']
             start = (params['page'] - 1) * per_page
@@ -174,6 +177,7 @@ def test_fetch_program_contacts_all_events_sorted(monkeypatch):
     assert [p['page'] for p in participant_calls] == [1, 2]
     assert participant_calls[0]['event_id'] == '11,12'
     assert participant_calls[0]['include_questions'] == 'T'
+    assert rsu.timeouts == [RSU_TIMEOUT] * len(rsu.calls)
 
 
 def test_fetch_program_contacts_no_events():
@@ -190,6 +194,7 @@ def test_program_event_ids_by_start_date():
     spring = TrainingProgram(rsu_race_id=53524, opendate=date(2026, 1, 1), closedate=date(2026, 5, 31))
     assert program_event_ids(rsu, fall) == [1195327]
     assert program_event_ids(rsu, spring) == [1105513]
+    assert rsu.timeouts == [RSU_TIMEOUT, RSU_TIMEOUT]
     path, params = rsu.calls[0]
     assert path == 'race.53524'
     assert params == {'most_recent_events_only': 'F'}

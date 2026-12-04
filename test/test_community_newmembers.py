@@ -431,6 +431,40 @@ def test_rsu_get_returns_json(bareapp):
         assert community._rsu_get(_Endpoint(_FakeResponse({'club_members': []})), 'x') == {'club_members': []}
 
 
+class _TimeoutEndpoint:
+    '''records the timeout passed to get(), and can time out like requests does'''
+    def __init__(self, timesout=False):
+        self.timesout = timesout
+        self.calls = []
+
+    def get(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.timesout:
+            raise requests.exceptions.ReadTimeout('Read timed out. (read timeout=15)')
+        return _FakeResponse({'race': {}})
+
+
+def test_rsu_get_no_timeout_by_default(bareapp):
+    endpoint = _TimeoutEndpoint()
+    with bareapp.app_context():
+        community._rsu_get(endpoint, 'x')
+    # the sync commands don't pass a timeout, so get() is called as before
+    assert endpoint.calls == [{}]
+
+
+def test_rsu_get_passes_timeout(bareapp):
+    endpoint = _TimeoutEndpoint()
+    with bareapp.app_context():
+        community._rsu_get(endpoint, 'x', timeout=15)
+    assert endpoint.calls == [{'timeout': 15}]
+
+
+def test_rsu_get_timeout_raises_response_error(bareapp):
+    with bareapp.app_context(), pytest.raises(community.RsuResponseError) as excinfo:
+        community._rsu_get(_TimeoutEndpoint(timesout=True), 'race 53524', timeout=15)
+    assert 'RunSignup race 53524: request failed: Read timed out' in str(excinfo.value)
+
+
 class EmptyBodyRsu(FakeRsu):
     '''RunSignup answers with an empty body, as seen in #757'''
     def get(self):

@@ -109,11 +109,13 @@ def _redact_rsu(text):
     return text
 
 
-def _rsu_get(endpoint, what):
+def _rsu_get(endpoint, what, timeout=None):
     """send a RunSignup GET and return the decoded JSON body
 
     :param endpoint: fluent client request, e.g. rsu.club._(id).members.params({...})
     :param what: short description of the request, for the error message
+    :param timeout: seconds to wait for RunSignup to connect and to send data, or None
+        to wait indefinitely. A timeout raises RsuResponseError like any failed request
     :raises RsuResponseError: the request failed, the status isn't 2xx, the body
         isn't JSON, or the body is a RunSignup error object
     """
@@ -122,7 +124,7 @@ def _rsu_get(endpoint, what):
         return text[:200] if text else '(empty body)'
 
     try:
-        resp = endpoint.get()
+        resp = endpoint.get(timeout=timeout) if timeout else endpoint.get()
     except requests.RequestException as e:
         raise RsuResponseError(f'RunSignup {what}: request failed: {_redact_rsu(str(e))}') from None
     if not resp.ok:
