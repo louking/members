@@ -6,6 +6,8 @@
     {{ pagename }}
 {% endblock %}
 {% block css %}
+{% from "webapp.jinja2" import webapp_links %}
+{{ webapp_links('membertility') }}
 <style>
 dl {
     margin-left: 12px;

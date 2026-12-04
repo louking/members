@@ -1337,6 +1337,35 @@ class RsuClubSyncState(Base):
     __table_args__ = (UniqueConstraint('interest_id', 'club_id', 'groupname', name='uq_rsuclubsyncstate_interest_club_group'),)
 
 
+TRAININGPROGRAM_NAME_LEN = 128
+trainingprogram_openbehaviors = 'auto,open,closed'.split(',')
+TRAININGPROGRAM_OPEN_AUTO = 'auto'
+TRAININGPROGRAM_OPEN_OPEN = 'open'
+
+class TrainingProgram(Base):
+    '''
+    a training program, set up as a RunSignup race. The coaching participant contacts
+    page lists the open ones (#749): with openbehavior 'auto', from opendate through
+    closedate; 'open' and 'closed' override the dates. Programs may share a race, e.g.,
+    spring and fall seasons; a program's events are the race's events which start within
+    its dates. #740's race sync will add its own columns here.
+    '''
+    __tablename__ = 'trainingprogram'
+    id                  = Column(Integer(), primary_key=True)
+    interest_id         = Column(Integer, ForeignKey('localinterest.id'))
+    interest            = relationship('LocalInterest', backref=backref('trainingprograms'))
+    rsu_race_id         = Column(Integer, nullable=False)
+    name                = Column(String(TRAININGPROGRAM_NAME_LEN), nullable=False)
+    openbehavior        = Column(Enum(*trainingprogram_openbehaviors), nullable=False,
+                                 default=TRAININGPROGRAM_OPEN_AUTO)
+    opendate            = Column(Date, nullable=False)
+    closedate           = Column(Date, nullable=False)
+    version_id          = Column(Integer, nullable=False, default=1)
+    __mapper_args__ = {
+        'version_id_col': version_id
+    }
+
+
 # supporting functions
 
 # shares the 'community-locks' Docker volume (mounted at /locks in both the 'app' and

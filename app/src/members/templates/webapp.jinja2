@@ -1,0 +1,12 @@
+{# head tags which let a phone install the page as its own app, see views/frontend/webapp_frontend.py
+   usage, in a block within <head>:
+     {% from "webapp.jinja2" import webapp_links %}
+     {{ webapp_links('participants') }}
+#}
+{% macro webapp_links(webapp) %}
+    {% if g.interest %}
+    <link rel="manifest" href="{{ url_for('frontend.webappmanifest', interest=g.interest, webapp=webapp) }}">
+    {# iOS home screen icon, at the size iOS uses #}
+    <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='icons/membertility-180.png') }}">
+    {% endif %}
+{% endmacro %}

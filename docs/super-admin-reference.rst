@@ -147,3 +147,41 @@ team to configure.
 .. image:: images/roles-view.*
     :align: center
 
+
+.. _Training Programs view:
+
+Training Programs view
+======================
+**Navigation:** Super > Training Programs
+
+Lists the training programs whose participants the coaching module's :ref:`Participant Contacts view` can show.
+
+    :Name:
+        the name on the program's button in the :ref:`Participant Contacts view`
+
+    :RSU Race ID:
+        the RunSignUp race ID, shown as ``raceId=`` in the address of the race's RunSignUp admin pages,
+        e.g., 53524.
+        **membertility** checks with RunSignUp that the race exists when the entry is saved. Programs can share a
+        race. See :ref:`Coaching Setup`.
+
+    :Open Behavior:
+        one of *auto*, *open*, or *closed*. Normally *auto*, which shows the program to coaches from **Open Date**
+        through **Close Date**. *open* shows the program regardless of the dates, e.g., for testing. *closed* hides
+        it.
+
+    :Open Date:
+        first day coaches see the program, when **Open Behavior** is *auto*. The program's participants come from
+        the race's events which start from **Open Date** through **Close Date**
+
+    :Close Date:
+        last day coaches see the program, when **Open Behavior** is *auto*. Must be on or after **Open Date**
+
+    :Open Now:
+        whether coaches see the program today. Display only
+
+.. image:: images/training-programs-view.*
+    :align: center
+
+.. image:: images/training-programs-edit.*
+    :align: center

@@ -3,13 +3,15 @@
     {{ pagename }}
 {% endblock %}
 {% block css %}
+{% from "webapp.jinja2" import webapp_links %}
+{{ webapp_links('participants') }}
 <style>
-.coaching-demo-banner {
-    background: #fff3cd;
-    border: 1px solid #e0c36c;
-    padding: 8px 12px;
-    margin: 8px 0;
-    max-width: 640px;
+.coaching-error {
+    color: #a61c00;
+}
+.coaching-count {
+    color: #555;
+    margin: 4px 0;
 }
 .coaching-programs {
     margin: 8px 0;
@@ -46,7 +48,7 @@
     padding: 10px 0;
     /* number, call, text columns line up across every participant */
     display: grid;
-    grid-template-columns: 9.5em auto auto 1fr;
+    grid-template-columns: 9.5em 5.5em 5.5em 1fr;
     align-items: center;
     gap: 6px 8px;
 }
@@ -76,6 +78,8 @@
     text-decoration: none;
     font-size: 16px;
     text-align: center;
+    box-sizing: border-box;
+    width: 100%;
 }
 .coaching-button.text {
     background: #38761d;
@@ -83,11 +87,63 @@
 .coaching-bad-phone {
     color: #a61c00;
 }
+/* emergency contact buttons are outlined and smaller, so they're secondary to the
+   participant's own buttons and less likely to be tapped by accident */
+.coaching-emergency .coaching-button {
+    background: white;
+    color: #333;
+    border: 1px solid #999;
+    padding: 6px 12px;
+    font-size: 14px;
+}
+.coaching-emergency-name {
+    margin-top: 4px;
+}
+/* full page: hide the site header, menu and footer so the list gets the whole screen */
+html.coaching-fullpage .heading,
+html.coaching-fullpage #navigation,
+html.coaching-fullpage #main-menu-state,
+html.coaching-fullpage .main-menu-btn,
+html.coaching-fullpage .Footer {
+    display: none;
+}
+/* participant count (or error) on the left, full page toggle on the right */
+.coaching-status {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    max-width: 640px;
+}
+.coaching-fullpage-toggle {
+    font-size: 14px;
+    white-space: nowrap;
+}
 </style>
 {% endblock %}
 {% block scripts %}
 <script type="text/javascript">
+// full page setting is kept on the phone. Set it before the page draws, so the header
+// doesn't flash
+var COACHING_FULLPAGE_KEY = 'coaching-fullpage';
+function coachingFullPage() {
+    try { return localStorage.getItem(COACHING_FULLPAGE_KEY) === 'yes'; } catch (e) { return false; }
+}
+document.documentElement.classList.toggle('coaching-fullpage', coachingFullPage());
+
 $(function() {
+    function showToggle() {
+        $('.coaching-fullpage-toggle').text(coachingFullPage() ? 'Show menu' : 'Full page');
+    }
+    showToggle();
+    $('.coaching-fullpage-toggle').on('click', function(e) {
+        e.preventDefault();
+        var full = !coachingFullPage();
+        try { localStorage.setItem(COACHING_FULLPAGE_KEY, full ? 'yes' : 'no'); } catch (e) {}
+        document.documentElement.classList.toggle('coaching-fullpage', full);
+        showToggle();
+    });
+
     // filter the participant list by name as the coach types
     $('#coaching-filter').on('input', function() {
         var term = $(this).val().toLowerCase();
@@ -100,16 +156,26 @@ $(function() {
 {% endblock %}
 {% block body %}
 {% autoescape true %}
-    <div class="coaching-demo-banner">
-        Demo only. These are made-up people and phone numbers in the 555-01xx range, which don't reach anyone.
-        <a href="{{ url_for('frontend.coachingparticipantscsv', interest=g.interest) }}">Download the demo data (CSV)</a>
-    </div>
+    {% if not programs %}
+        <p>No training programs are open.</p>
+    {% endif %}
 
     <div class="coaching-programs">
         {% for p in programs %}
-            <a href="{{ url_for('frontend.coachingparticipants', interest=g.interest, program=p.slug) }}"
-               {% if p.name == program %}class="selected"{% endif %}>{{ p.name }}</a>
+            <a href="{{ url_for('frontend.coachingparticipants', interest=g.interest, program=p.id) }}"
+               {% if program and p.id == program.id %}class="selected"{% endif %}>{{ p.name }}</a>
         {% endfor %}
+    </div>
+
+    <div class="coaching-status">
+        {% if rsu_error %}
+            <p class="coaching-error">{{ rsu_error }}</p>
+        {% elif program %}
+            <p class="coaching-count">{{ participants|length }} participants</p>
+        {% else %}
+            <span></span>
+        {% endif %}
+        <a href="#" class="coaching-fullpage-toggle">Full page</a>
     </div>
 
     <input id="coaching-filter" type="search" placeholder="Filter by name" autocomplete="off">

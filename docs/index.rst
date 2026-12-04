@@ -28,6 +28,10 @@ Welcome to membertility's documentation!
    about race results and volunteer activities, and administrative views for the racing team coordinator
    to view the submitted applications and information.
 
+:doc:`coaching-module`
+   Give training program coaches a list of participants' phone numbers and emergency contacts, with buttons to
+   call or text them.
+
 :doc:`systems-module`
    Define the :term:`systems <system>` and :term:`access levels <access level>` :term:`members <member>` may
    need because of the :term:`positions <position>` they hold, bundle them into :term:`access types <access
@@ -44,6 +48,7 @@ Welcome to membertility's documentation!
    membership-module
    awards-module
    racingteam-module
+   coaching-module
    systems-module
    super-admin-module
    membertility-definitions

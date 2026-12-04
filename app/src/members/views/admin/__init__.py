@@ -39,3 +39,6 @@ from . import awards_admin
 # racingteam module
 from . import racingteam_admin
 
+# coaching module
+from . import coaching_admin
+

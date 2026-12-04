@@ -70,6 +70,9 @@ column below, and used for the **Used For** purpose in the **View** column below
     *   - Status Reports
         - :ref:`Tags view`, :ref:`Positions view`
         - :ref:`Meetings view`, :ref:`Meeting Types view`
+    *   - Coaching Participant Contacts (``participant contacts`` tag)
+        - :ref:`Tags view`, :ref:`Positions view`
+        - :ref:`Participant Contacts view`
 
 A :term:`position` is prompted for a :term:`status report`, or its :term:`members <member>` invited to a
 :term:`meeting`, only if the :term:`position` carries at least one :term:`tag` which is also configured on the

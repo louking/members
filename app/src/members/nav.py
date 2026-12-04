@@ -30,6 +30,8 @@ from slugify import slugify
 # homegrown
 from .version import __docversion__
 from .roles import ROLE_SYSTEMS_ADMIN
+from .coaching import can_view_participant_contacts
+from .helpers import localinterest
 from loutilities.user.roles import ROLE_SUPER_ADMIN, ROLE_LEADERSHIP_ADMIN, ROLE_LEADERSHIP_MEMBER
 from loutilities.user.roles import ROLE_MEMBERSHIP_ADMIN
 from loutilities.user.roles import ROLE_MEETINGS_ADMIN, ROLE_MEETINGS_MEMBER
@@ -205,10 +207,11 @@ def nav_menu():
                 racingteam_admin_view(racingteamadmin, 'Date Range', 'admin.rt_daterange', prelink='Racing Team', interest=g.interest)
                 racingteam_admin_view(racingteamadmin, 'Config', 'admin.rt_config', prelink='Racing Team', interest=g.interest)
 
-            # coaching -- public while it only shows demo data, see #749
-            coaching = Subgroup('Coaching')
-            navbar.items.append(coaching)
-            coaching.items.append(View('Participant Contacts (demo)', 'frontend.coachingparticipants', interest=g.interest))
+            # coaching, see #749
+            if can_view_participant_contacts(current_user, localinterest()):
+                coaching = Subgroup('Coaching')
+                navbar.items.append(coaching)
+                coaching.items.append(View('Participant Contacts', 'frontend.coachingparticipants', interest=g.interest))
 
         # superadmin stuff
         if current_user.has_role(ROLE_SUPER_ADMIN):
@@ -219,6 +222,7 @@ def nav_menu():
             if g.interest:
                 leadership_superadmin_view(userroles, 'Email Templates', 'admin.emailtemplates', interest=g.interest)
                 leadership_superadmin_view(userroles, 'Document Templates', 'admin.doctemplates', interest=g.interest)
+                leadership_superadmin_view(userroles, 'Training Programs', 'admin.trainingprograms', interest=g.interest)
 
             leadership_superadmin_view(userroles, 'Roles', 'userrole.roles')
             leadership_superadmin_view(userroles, 'Interests', 'userrole.interests')
@@ -241,11 +245,6 @@ def nav_menu():
             navbar.items.append(usermemberssviews)
             usermemberssviews.items.append(View('Registered Members', 'frontend.members', interest=g.interest))
             usermemberssviews.items.append(View('Membership Stats', 'frontend.membershipstats', interest=g.interest))
-
-            # coaching -- public while it only shows demo data, see #749
-            coaching = Subgroup('Coaching')
-            navbar.items.append(coaching)
-            coaching.items.append(View('Participant Contacts (demo)', 'frontend.coachingparticipants', interest=g.interest))
 
     # common items
     if g.interest:
