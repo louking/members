@@ -35,7 +35,8 @@ find a participant. Tap **Call** or **Text** next to the participant's number.
 Tap **Full page** to hide the site header and menu, so more of the list fits on the screen. Your phone remembers
 this, so the page opens that way next time. Tap **Show menu** to bring them back.
 
-The emergency contact's buttons are outlined and smaller, so they aren't tapped by mistake.
+Emergency contact buttons are outlined and smaller, so they aren't tapped by mistake. Some programs list a second
+emergency contact below the first.
 
 The list comes from RunSignUp each time the page opens, so it needs a data connection. A participant who registered
 late appears as soon as their registration is complete.

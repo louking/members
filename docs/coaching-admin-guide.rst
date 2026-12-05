@@ -48,7 +48,7 @@ page before a program's open date, and *closed* to hide a program early. Set it 
 
 RunSignUp registration questions
 --------------------------------
-The phone number and emergency contact come from the race's registration questions. **membertility** finds the
+The phone number and emergency contacts come from the race's registration questions. **membertility** finds the
 questions by their text, so the question wording matters when a new race is set up.
 
 .. list-table::
@@ -64,9 +64,16 @@ questions by their text, so the question wording matters when a new race is set 
         - the phone number on the participant's RunSignUp account is used
     *   - emergency contact name
         - ``emergency contact name``
-        - no emergency contact is shown
+        - the contact is shown without a name
     *   - emergency contact phone
         - ``emergency contact phone``
-        - no emergency contact is shown
+        - the contact isn't shown
 
 Upper and lower case don't matter. RunSignUp's suggested emergency contact questions already match.
+
+A race can ask for more than one emergency contact. Each contact is shown in turn, the first one first. Start each
+question with its contact's number, e.g., "1st Emergency Contact Name", "1st Emergency Contact Phone",
+"2nd Emergency Contact Name" and "2nd Emergency Contact Phone". The name and phone with the same number are shown
+together. Without the numbers, the first name question goes with the first phone question, and so on.
+
+If no emergency contact has a phone, coaches see "Emergency: none given".

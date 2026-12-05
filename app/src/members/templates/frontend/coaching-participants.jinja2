@@ -201,12 +201,12 @@ $(function() {
             <li class="coaching-participant" data-name="{{ participant.name }}">
                 <div class="coaching-name">{{ participant.name }}</div>
                 {{ phone_cells(participant.phone) }}
-                {% if participant.emergency_phone %}
-                    <div class="coaching-emergency-name">Emergency: {{ participant.emergency_name }}</div>
-                    <span class="coaching-emergency">{{ phone_cells(participant.emergency_phone) }}</span>
+                {% for contact in participant.emergency %}
+                    <div class="coaching-emergency-name">Emergency: {{ contact.name }}</div>
+                    <span class="coaching-emergency">{{ phone_cells(contact.phone) }}</span>
                 {% else %}
                     <div class="coaching-emergency-name">Emergency: none given</div>
-                {% endif %}
+                {% endfor %}
             </li>
         {% endfor %}
     </ul>

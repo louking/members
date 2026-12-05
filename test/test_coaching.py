@@ -10,7 +10,8 @@ from datetime import date
 import pytest
 
 # homegrown
-from members.coaching import (normalize_phone, display_phone, phone_links, question_answer, participant_contact,
+from members.coaching import (normalize_phone, display_phone, phone_links, question_answer, question_answers,
+                              emergency_contacts, participant_contact,
                               fetch_program_contacts, participant_contacts_users, can_view_participant_contacts,
                               program_is_open, open_programs, program_event_ids, PARTICIPANT_CONTACTS_TAG,
                               RSU_TIMEOUT)
@@ -92,19 +93,80 @@ def test_participant_contact_prefers_cell_question():
                                          emergency_name='Jordan Brennan', emergency_phone='301-555-0151'))
     assert c['name'] == 'Avery Brennan'
     assert c['phone']['tel'] == 'tel:+13015550101'
-    assert c['emergency_name'] == 'Jordan Brennan'
-    assert c['emergency_phone']['tel'] == 'tel:+13015550151'
+    assert [e['name'] for e in c['emergency']] == ['Jordan Brennan']
+    assert c['emergency'][0]['phone']['tel'] == 'tel:+13015550151'
 
 
 def test_participant_contact_falls_back_to_account_phone():
     c = participant_contact(_participant(1, 'Avery', 'Brennan', phone='240-555-0199', cell=''))
     assert c['phone']['tel'] == 'tel:+12405550199'
-    assert c['emergency_phone'] is None
+    assert c['emergency'] == []
 
 
 def test_participant_contact_no_phone_at_all():
     c = participant_contact(_participant(1, 'Avery', 'Brennan'))
     assert c['phone'] == {'raw': '', 'display': None, 'tel': None, 'sms': None}
+
+
+# question texts as they appear on race 50770 (Spires Youth Running Program), which asks for two
+# emergency contacts (#761)
+SPIRES_QUESTIONS = ('1st Emergency Contact Name', '1st Emergency Contact Phone',
+                    '2nd Emergency Contact Name', '2nd Emergency Contact Phone')
+
+
+def _spires_questions(*responses):
+    return [{'question_id': 10 + i, 'question_text': text, 'response': response}
+            for i, (text, response) in enumerate(zip(SPIRES_QUESTIONS, responses)) if response is not None]
+
+
+def test_question_answers_numbers_by_order_without_ordinal():
+    questions = [{'question_text': 'Emergency Contact Phone', 'response': ' 301-555-0151 '},
+                 {'question_text': 'Emergency Contact Phone (alternate)', 'response': ''}]
+    assert question_answers(questions, 'emergency contact phone') == {1: '301-555-0151', 2: ''}
+    assert question_answers(None, 'emergency contact phone') == {}
+
+
+def test_question_answers_numbers_by_leading_ordinal():
+    # 2nd asked before 1st still pairs by its ordinal
+    questions = [{'question_text': '2nd Emergency Contact Name', 'response': 'Riley'},
+                 {'question_text': '1st Emergency Contact Name', 'response': 'Jordan'}]
+    assert question_answers(questions, 'emergency contact name') == {2: 'Riley', 1: 'Jordan'}
+
+
+def test_emergency_contacts_one_contact():
+    contacts = emergency_contacts(_questions(emergency_name='Jordan Brennan', emergency_phone='301-555-0151'))
+    assert contacts == [{'name': 'Jordan Brennan', 'phone': phone_links('301-555-0151')}]
+
+
+def test_emergency_contacts_two_contacts():
+    contacts = emergency_contacts(_spires_questions('Jordan Brennan', '301-555-0151', 'Riley Brennan', '240-555-0152'))
+    assert [c['name'] for c in contacts] == ['Jordan Brennan', 'Riley Brennan']
+    assert [c['phone']['tel'] for c in contacts] == ['tel:+13015550151', 'tel:+12405550152']
+
+
+def test_emergency_contacts_second_without_phone():
+    contacts = emergency_contacts(_spires_questions('Jordan Brennan', '301-555-0151', 'Riley Brennan', ''))
+    assert [c['name'] for c in contacts] == ['Jordan Brennan']
+
+
+def test_emergency_contacts_first_phone_question_missing():
+    # an unanswered 1st phone doesn't shift the 2nd contact's phone onto the 1st name
+    contacts = emergency_contacts(_spires_questions('Jordan Brennan', None, 'Riley Brennan', '240-555-0152'))
+    assert contacts == [{'name': 'Riley Brennan', 'phone': phone_links('240-555-0152')}]
+
+
+def test_emergency_contacts_none_given():
+    assert emergency_contacts(_questions(emergency_name='Jordan Brennan', emergency_phone='')) == []
+    assert emergency_contacts(None) == []
+
+
+def test_participant_contact_two_emergency_contacts():
+    p = {'registration_id': 1, 'user': {'first_name': 'Avery', 'last_name': 'Brennan', 'phone': '240-555-0199'},
+         'question_responses': _spires_questions('Jordan Brennan', '301-555-0151', 'Riley Brennan', '240-555-0152')}
+    c = participant_contact(p)
+    # Spires has no cell phone question, so the account phone is used
+    assert c['phone']['tel'] == 'tel:+12405550199'
+    assert [e['name'] for e in c['emergency']] == ['Jordan Brennan', 'Riley Brennan']
 
 
 class _FakeResponse:

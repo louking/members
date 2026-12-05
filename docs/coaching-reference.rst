@@ -18,7 +18,8 @@ There is a button for each open training program (see :ref:`Training Programs vi
 each with:
 
 * the participant's phone number with **Call** and **Text** buttons
-* the emergency contact's name and phone number with **Call** and **Text** buttons, if given
+* each emergency contact's name and phone number with **Call** and **Text** buttons, if given. Some races ask for
+  more than one emergency contact
 
 A number that isn't a 10-digit US number is shown as entered, marked "(not a valid number)", without buttons.
 "No phone given" means the participant left the phone question blank and has no phone on their RunSignUp account.

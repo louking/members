@@ -10,7 +10,7 @@ programs in the trainingprogram table. Nothing about participants is stored.
 
 # standard
 from datetime import date, datetime
-from re import sub
+from re import sub, match
 from urllib.parse import quote
 
 # pypi
@@ -31,6 +31,9 @@ PARTICIPANT_CONTACTS_TAG = 'participant contacts'
 CELL_PHONE_QUESTION = 'cell phone'
 EMERGENCY_NAME_QUESTION = 'emergency contact name'
 EMERGENCY_PHONE_QUESTION = 'emergency contact phone'
+
+# leading ordinal on a numbered question, e.g., "2nd Emergency Contact Name" (#761)
+QUESTION_ORDINAL = r'\s*(\d+)(st|nd|rd|th)\b'
 
 # RunSignUp participants page size
 PARTICIPANTS_PER_PAGE = 250
@@ -102,6 +105,44 @@ def question_answer(question_responses, phrase):
     return ''
 
 
+def question_answers(question_responses, phrase):
+    '''
+    find the answers to every registration question whose text contains phrase, numbered
+
+    a question numbered with a leading ordinal, e.g., "2nd Emergency Contact Name", gets
+    that number. Otherwise a question gets the next number after those already found
+
+    :param question_responses: participant's question_responses from RunSignUp
+    :param phrase: lowercase text to look for in the question text
+    :return: {number: stripped answer, ...}, answer '' if not answered
+    '''
+    answers = {}
+    for q in question_responses or []:
+        text = (q.get('question_text') or '').lower()
+        if phrase not in text:
+            continue
+        ordinal = match(QUESTION_ORDINAL, text)
+        number = int(ordinal.group(1)) if ordinal else max(answers, default=0) + 1
+        answers[number] = str(q.get('response') or '').strip()
+    return answers
+
+
+def emergency_contacts(question_responses):
+    '''
+    get the emergency contacts from a participant's registration questions
+
+    a race may ask for more than one emergency contact (#761). Name and phone questions are
+    paired by number, see question_answers(). A contact without a phone is left out
+
+    :param question_responses: participant's question_responses from RunSignUp
+    :return: [dict(name, phone), ...] in question order, where phone is from phone_links()
+    '''
+    names = question_answers(question_responses, EMERGENCY_NAME_QUESTION)
+    phones = question_answers(question_responses, EMERGENCY_PHONE_QUESTION)
+    return [{'name': names.get(number, ''), 'phone': phone_links(phones[number])}
+            for number in sorted(phones) if phones[number]]
+
+
 def participant_contact(participant):
     '''
     build the contact record for one RunSignUp participant
@@ -110,23 +151,20 @@ def participant_contact(participant):
     back to the participant's RunSignUp account phone
 
     :param participant: participant from RunSignUp's participants API, with include_questions=T
-    :return: dict(first_name, last_name, name, phone, emergency_name, emergency_phone) where
-        phone is from phone_links() and emergency_phone is from phone_links(), or None if
-        there's no emergency contact phone
+    :return: dict(first_name, last_name, name, phone, emergency) where phone is from
+        phone_links() and emergency is from emergency_contacts()
     '''
     user = participant.get('user') or {}
     questions = participant.get('question_responses')
     first_name = (user.get('first_name') or '').strip()
     last_name = (user.get('last_name') or '').strip()
     phone = question_answer(questions, CELL_PHONE_QUESTION) or (user.get('phone') or '').strip()
-    emergency_phone = question_answer(questions, EMERGENCY_PHONE_QUESTION)
     return {
         'first_name': first_name,
         'last_name': last_name,
         'name': f'{first_name} {last_name}',
         'phone': phone_links(phone),
-        'emergency_name': question_answer(questions, EMERGENCY_NAME_QUESTION),
-        'emergency_phone': phone_links(emergency_phone) if emergency_phone else None,
+        'emergency': emergency_contacts(questions),
     }
 
 
