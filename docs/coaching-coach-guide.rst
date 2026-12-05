@@ -18,7 +18,8 @@ Setting up your phone
 #. Install the page as an app.
 
    * Android (Chrome): tap the menu, then **Add to Home screen**, then **Install**.
-   * iPhone (Safari): tap the share button, then **Add to Home Screen**.
+   * iPhone (Safari): tap the share button, then **Add to Home Screen**. If it isn't in the list, tap
+     **View More** first. Leave **Open as Web App** on, then tap **Add**.
 
 #. Open **Participants** from your home screen. If you're asked to log in, log in. On an iPhone this is normally
    needed once, because the app keeps its own login separate from Safari.
