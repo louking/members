@@ -227,8 +227,9 @@ def fetch_program_contacts(rsu, race_id, event_ids):
         for event in resp:
             for p in event.get('participants') or []:
                 registrations[p['registration_id']] = p
-        # each event returns up to a page, so a short page from every event means done
-        if all(len(event.get('participants') or []) < PARTICIPANTS_PER_PAGE for event in resp):
+        # results_per_page limits the whole response, across all the events (#762), so a
+        # short page in total means done
+        if sum(len(event.get('participants') or []) for event in resp) < PARTICIPANTS_PER_PAGE:
             break
         page += 1
 

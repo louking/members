@@ -217,7 +217,9 @@ class FakeRsu:
             per_page = params['results_per_page']
             start = (params['page'] - 1) * per_page
             event_ids = [int(e) for e in params['event_id'].split(',')]
-            return _FakeResponse([{'event': {'event_id': e}, 'participants': self._events[e][start:start + per_page]}
+            # RunSignUp pages across all the requested events together, not each event (#762)
+            combined = [(e, p) for e in event_ids for p in self._events[e]][start:start + per_page]
+            return _FakeResponse([{'event': {'event_id': e}, 'participants': [p for pe, p in combined if pe == e]}
                                   for e in event_ids])
         return _FakeResponse({'race': {'events': [{'event_id': e, 'start_time': self._starts.get(e, '8/11/2026 18:00')}
                                                   for e in self._events]}})
@@ -235,11 +237,23 @@ def test_fetch_program_contacts_all_events_sorted(monkeypatch):
     assert [c['name'] for c in contacts] == ['Zed Adams', 'avery brennan', 'Bo Brennan', 'Casey Delgado']
 
     participant_calls = [params for path, params in rsu.calls if path.endswith('participants')]
-    # event 11 filled page 1, so page 2 was fetched; page 2 was short for both events
-    assert [p['page'] for p in participant_calls] == [1, 2]
+    # 4 participants at 2 per page: pages 1 and 2 were full, page 3 was empty
+    assert [p['page'] for p in participant_calls] == [1, 2, 3]
     assert participant_calls[0]['event_id'] == '11,12'
     assert participant_calls[0]['include_questions'] == 'T'
     assert rsu.timeouts == [RSU_TIMEOUT] * len(rsu.calls)
+
+
+def test_fetch_program_contacts_pages_across_events(monkeypatch):
+    # each event is under a page, but together they fill more than one (#762)
+    monkeypatch.setattr('members.coaching.PARTICIPANTS_PER_PAGE', 3)
+    rsu = FakeRsu({
+        11: [_participant(1, 'Casey', 'Delgado'), _participant(2, 'Avery', 'Brennan')],
+        12: [_participant(3, 'Zed', 'Adams'), _participant(4, 'Bo', 'Brennan')],
+    })
+    contacts = fetch_program_contacts(rsu, 53524, [11, 12])
+    assert [c['name'] for c in contacts] == ['Zed Adams', 'Avery Brennan', 'Bo Brennan', 'Casey Delgado']
+    assert [params['page'] for path, params in rsu.calls if path.endswith('participants')] == [1, 2]
 
 
 def test_fetch_program_contacts_no_events():
