@@ -46,6 +46,43 @@ within a program's dates, coaches see a message saying so instead of a participa
 page before a program's open date, and *closed* to hide a program early. Set it back to *auto* afterward.
 **Open Now** shows whether coaches see the program today.
 
+.. _Coaching Community Group:
+
+Give registrants FSRC Community access
+--------------------------------------
+Set **FSRC Community Group** on a program to add the registrants of its RunSignUp race to that FSRC Community
+group. The group holds the registrants of the race's latest event, the one that starts last. A new registrant is
+added within a few minutes while that event's registration is open. Every few hours a full sync also removes
+anyone who is no longer registered, e.g., after a refund or transfer.
+
+The group's name must start with ``train-``, e.g., ``train-halfmara``. Since the sync removes everyone in the group
+who isn't a registrant, this keeps a program from naming a club, committee or position group by mistake.
+
+The group keeps its registrants after the event is over. When the race is renewed on RunSignUp for the next
+season, the new event is the latest, so the full sync empties the group, and it fills again as people register
+for the new season.
+
+The program's **Open Date** and **Close Date** don't affect the sync. They only control what coaches see.
+
+Several programs can name the same group, e.g., the spring and fall seasons of a program, which are events in one
+race. Follow these rules, or the group gets the wrong registrants:
+
+- All programs naming a group must have the same **RunSignUp Race ID**. A group whose programs have different
+  races isn't synced, and the sync reports an error.
+- Programs with the same race must all name the same group, or leave it blank. Every group on a race would get the
+  same registrants, so if two programs with the same race name different groups, neither group is synced, and the
+  sync reports an error.
+- The race's events must not run at the same time. Only the latest event's registrants are synced, and if two
+  events start at the same time, the group isn't synced and the sync reports an error.
+- Don't add an event to the race that isn't a new season, e.g., a virtual option. If it starts last, the group is
+  synced to its registrants instead.
+
+A registrant who registered with an email that is on no FSRC Community account is matched to their club
+membership, by their RunSignUp account or by name and birth date. If the membership's email is on an account, that
+account is added. Otherwise the registration's email is invited. The membership list is updated every eight
+hours, so someone who joins the club and registers within that time gets the invite, and the full sync moves them
+to their account after the next membership update.
+
 RunSignUp registration questions
 --------------------------------
 The phone number and emergency contacts come from the race's registration questions. **membertility** finds the

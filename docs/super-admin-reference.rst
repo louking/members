@@ -180,6 +180,12 @@ Lists the training programs whose participants the coaching module's :ref:`Parti
     :Open Now:
         whether coaches see the program today. Display only
 
+    :FSRC Community Group:
+        the FSRC Community group to sync the registrants of the race's latest event to. The name must start with
+        ``train-``. Leave blank to not sync.
+        Programs naming the same group, e.g., each season of a program, must have the same race. See
+        :ref:`Coaching Community Group`
+
 .. image:: images/training-programs-view.*
     :align: center
 

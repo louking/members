@@ -1337,7 +1337,38 @@ class RsuClubSyncState(Base):
     __table_args__ = (UniqueConstraint('interest_id', 'club_id', 'groupname', name='uq_rsuclubsyncstate_interest_club_group'),)
 
 
+class TrainingProgramSyncState(Base):
+    '''
+    FSRC Community sync state for a community group named by training programs (#740),
+    see community_races. Kept by group, not by program, since the programs naming a
+    group share its sync. Created by the first syncraces-new run for the group
+    '''
+    __tablename__ = 'trainingprogramsyncstate'
+    id                  = Column(Integer(), primary_key=True)
+    interest_id         = Column(Integer, ForeignKey('localinterest.id'))
+    interest            = relationship('LocalInterest', backref=backref('trainingprogramsyncstates'))
+    groupname           = Column(String(64), nullable=False)
+    # the group's race, its latest event and that event's registration window (naive,
+    # race local time), refreshed from RunSignup at regrefreshed_at (naive UTC)
+    rsu_race_id         = Column(Integer, nullable=True)
+    rsu_event_id        = Column(Integer, nullable=True)
+    regopens            = Column(DateTime, nullable=True)
+    regcloses           = Column(DateTime, nullable=True)
+    regrefreshed_at     = Column(DateTime, nullable=True)
+    # highest RunSignup registration_id syncraces-new has seen
+    last_registration_id = Column(Integer, nullable=False)
+    # naive UTC; when the last successful syncraces-new run finished, and when a
+    # RunSignup outage was reported, see RsuClubSyncState
+    last_checked_at     = Column(DateTime, nullable=False)
+    failure_reported_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (UniqueConstraint('interest_id', 'groupname', name='uq_trainingprogramsyncstate_interest_group'),)
+
+
 TRAININGPROGRAM_NAME_LEN = 128
+TRAININGPROGRAM_GROUP_LEN = 64
+# a training program's group must start with this, so it can't name a club, committee or position group
+TRAININGPROGRAM_GROUP_PREFIX = 'train-'
 trainingprogram_openbehaviors = 'auto,open,closed'.split(',')
 TRAININGPROGRAM_OPEN_AUTO = 'auto'
 TRAININGPROGRAM_OPEN_OPEN = 'open'
@@ -1348,7 +1379,13 @@ class TrainingProgram(Base):
     page lists the open ones (#749): with openbehavior 'auto', from opendate through
     closedate; 'open' and 'closed' override the dates. Programs may share a race, e.g.,
     spring and fall seasons; a program's events are the race's events which start within
-    its dates. #740's race sync will add its own columns here.
+    its dates.
+
+    A program with a communitygroup has the registrants of its race's latest event
+    synced to that FSRC Community group (#740), see community_races. The programs
+    naming a group must share one race, e.g., the seasons of one program, and the
+    group's name must start with TRAININGPROGRAM_GROUP_PREFIX. The sync doesn't use
+    opendate or closedate.
     '''
     __tablename__ = 'trainingprogram'
     id                  = Column(Integer(), primary_key=True)
@@ -1360,6 +1397,8 @@ class TrainingProgram(Base):
                                  default=TRAININGPROGRAM_OPEN_AUTO)
     opendate            = Column(Date, nullable=False)
     closedate           = Column(Date, nullable=False)
+    # FSRC Community group to sync registrants to; None to not sync
+    communitygroup      = Column(String(TRAININGPROGRAM_GROUP_LEN), nullable=True)
     version_id          = Column(Integer, nullable=False, default=1)
     __mapper_args__ = {
         'version_id_col': version_id

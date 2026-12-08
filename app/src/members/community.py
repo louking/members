@@ -140,6 +140,33 @@ def _rsu_get(endpoint, what, timeout=None):
     return data
 
 
+def report_rsu_failure(error, last_checked_at, failure_reported_at, caller, mark_reported):
+    """handle a RunSignup failure on a routine run of an incremental sync (#757)
+
+    The failure is logged at ERROR. Once no run has succeeded for
+    RSU_FAILURE_REPORT_AFTER, and it hasn't been reported yet, it is raised instead,
+    so catch_errors exits non-zero and cron mails. A successful run clears the
+    stored report time, so the next outage is reported too.
+
+    :param error: RsuResponseError
+    :param last_checked_at: naive UTC end of the last successful run
+    :param failure_reported_at: naive UTC time this outage was reported, or None
+    :param caller: qualname of the caller, for the log
+    :param mark_reported: function(reported_at) which stores and commits the naive
+        UTC report time, called before the failure is raised
+    :raises RsuResponseError: when the failure is reported
+    """
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    lastok = last_checked_at.replace(tzinfo=timezone.utc).astimezone()
+    msg = f'{error}; last successful run {lastok:%Y-%m-%d %H:%M %Z}'
+    if now - last_checked_at < RSU_FAILURE_REPORT_AFTER or failure_reported_at:
+        current_app.logger.error(f'{caller}(): {msg}')
+        return
+    mark_reported(now)
+    # catch_errors logs this at ERROR and exits non-zero
+    raise RsuResponseError(msg) from error
+
+
 class _RateLimiter:
     """Sliding-window rate limiter shared across processes via a small state file.
 
@@ -372,62 +399,6 @@ def _parse_discourse_time(value):
         dt = dt.replace(tzinfo=timezone.utc)
     return dt
 
-class RsuRaceSyncManager(SyncManager):
-    """put participants into internal group from RunSignup
-    
-    expects the following to be set in config:
-        RSU_KEY
-        RSU_SECRET
-        RSU_API_REG_TOKEN
-        RSU_API_REG_SECRET
-
-    Args:
-        raceid (int): RunSignup race id
-    """
-    
-    def __init__(self, raceid):
-        """_summary_"""
-        self.raceid = raceid
-
-        self.rsu = make_runsignup_fluent_client()
-        
-    def get_users_from_service(self):
-        """get participants from RunSignup race, latest event
-        
-        :rtype: dict of service user records, indexed by email"""
-        # https://runsignup.com/API/race/:race_id/GET
-        events = _rsu_get(self.rsu.race._(self.raceid).params({'most_recent_events_only': 'T'}),
-                          f'race {self.raceid}')['race']['events']
-        if not events:
-            return {}
-        
-        if len(events) > 1:
-            current_app.logger.warning(f'{self.get_users_from_service.__qualname__}(): multiple events found for race {self.raceid}, using first one')
-            
-        event_id = events[0]['event_id']
-        page = 1
-        
-        participants = {}
-        while True:
-            # https://runsignup.com/API/race/:race_id/participants/GET
-            current_app.logger.debug(f'{self.get_users_from_service.__qualname__}(): retrieving event {event_id} participants page {page}')
-            resp = _rsu_get(self.rsu.race._(self.raceid).participants.params({'event_id': event_id, 'page':page}),
-                            f'race {self.raceid} participants page {page}')
-            pageparticipants = resp[0].pop('participants', [])
-            
-            # jump out of loop if we're done
-            if not pageparticipants:
-                break
-            
-            # collect all the participants on this page
-            for p in pageparticipants:
-                participants[normalize_email(p['user']['email'])] = p
-            
-            # next page
-            page += 1
-            
-        return participants
-    
 class RsuClubSyncManager(SyncManager):
     """put members into internal group from RunSignup
     
@@ -673,7 +644,10 @@ class CommunitySyncManager(SyncManager):
 
         :rtype: dict of group user records indexed by user_id / invite records indexed by email
         """
-        self._fetch_email2user()
+        # a subclass may have fetched it already in get_users_from_service(), to pick
+        # each service user's email (community_races)
+        if getattr(self, 'email2user', None) is None:
+            self._fetch_email2user()
 
         # https://docs.discourse.org/#tag/Groups/operation/listGroupMembers
         all_members = []
@@ -797,6 +771,71 @@ class CommunitySyncManager(SyncManager):
                     except DiscourseError as e:
                         current_app.logger.error(f'{self.finish_import.__qualname__}(): error deleting Discourse invite for email {email}: {e}')
                 # TODO: do we need to update our local invite tracking info?
+
+    def _start_new_import(self, emails):
+        """fetch the Discourse state needed to add the given emails to the group
+
+        For an incremental sync, which only adds (RsuClubNewMembersCommunitySyncManager,
+        community_races). Unlike start_import(), it doesn't fetch every user or take the
+        lock. self.email2user is fetched here unless the caller already has it.
+
+        :param emails: set of emails of new service users, from get_email()
+        """
+        self._init_changes()
+        self.id2users = {}
+        self.now = datetime.now(timezone.utc)
+        if getattr(self, 'communitygroupid', None) is None:
+            self._fetch_group_id()
+        if getattr(self, 'email2user', None) is None:
+            self._fetch_email2user()
+
+        # the invite queries return every pending invite, so skip them when every new
+        # user already has an account
+        if any(email not in self.email2user for email in emails):
+            self._fetch_invites()
+        else:
+            self.invites = {}
+            self.invitegroups = {}
+
+        # the admin user record carries the account's groups, so one call per account
+        # gives both the username add_user_to_group() needs and whether the account is
+        # already in the group. A failed lookup is left out of id2users, and
+        # add_user_to_group() retries it and logs the error
+        self.group_userids = set()
+        for userid in {self.email2user[email]['user_id'] for email in emails if email in self.email2user}:
+            try:
+                # https://docs.discourse.org/#tag/Users/operation/adminGetUser
+                user = self.discourse.admin.users._(userid).json.get({})
+            except DiscourseError as e:
+                current_app.logger.debug(f'{self._start_new_import.__qualname__}(): user id {userid} lookup failed: {e}')
+                continue
+            self.id2users[userid] = user
+            if any(grp.get('id') == self.communitygroupid for grp in user.get('groups', [])):
+                self.group_userids.add(userid)
+
+    def _add_new_users(self, svcusers, counts):
+        """add new service users to the group, after _start_new_import(), and make the writes
+
+        :param svcusers: service user records, one per email
+        :param counts: dict whose 'added' (accounts added to the group), 'invited'
+            (invites created or given this group) and 'unchanged' (already in the group
+            or already invited to it) are incremented
+        """
+        for svcuser in svcusers:
+            groupuserkey = self.get_group_key_from_service_user(svcuser)
+            if type(groupuserkey) is int:
+                if groupuserkey in self.group_userids or groupuserkey in self.add_userids:
+                    counts['unchanged'] += 1
+                else:
+                    counts['added'] += 1
+            else:
+                invite = self.invites.get(groupuserkey)
+                if invite and self.communitygroupid in self.invitegroups.get(invite['id'], []):
+                    counts['unchanged'] += 1
+                else:
+                    counts['invited'] += 1
+            self.add_user_to_group(svcuser, groupuserkey)
+        self._apply_changes()
 
     def add_user_to_group(self, svcuser, groupuserkey):
         """add user to internal group
@@ -945,14 +984,6 @@ class DbTagCommunitySyncManager(CommunitySyncManager):
         return users
 
 
-class RsuRaceCommunitySyncManager(RsuRaceSyncManager, RsuUserCommunitySyncManager):
-    """put participants into discourse community group from RunSignup race"""
-    
-    def __init__(self, interest, raceid, communitygroupname, skipemail, dryrun=False):
-        """initialize Rsu, Discourse, and base classes"""
-        RsuUserCommunitySyncManager.__init__(self, interest, communitygroupname, skipemail, dryrun)
-        RsuRaceSyncManager.__init__(self, raceid)
-
 class RsuClubCommunitySyncManager(RsuClubSyncManager, RsuUserCommunitySyncManager):
     """put participants into discourse community group from RunSignup race"""
     
@@ -1030,41 +1061,6 @@ class RsuClubNewMembersCommunitySyncManager(RsuClubCommunitySyncManager):
             page += 1
         return members
 
-    def _start_new_import(self, emails):
-        """fetch the Discourse state needed to add the given emails to the group
-
-        :param emails: set of emails of new members
-        """
-        self._init_changes()
-        self.id2users = {}
-        self.now = datetime.now(timezone.utc)
-        self._fetch_group_id()
-        self._fetch_email2user()
-
-        # the invite queries return every pending invite, so skip them when every new
-        # member already has an account
-        if any(email not in self.email2user for email in emails):
-            self._fetch_invites()
-        else:
-            self.invites = {}
-            self.invitegroups = {}
-
-        # the admin user record carries the account's groups, so one call per account
-        # gives both the username add_user_to_group() needs and whether the account is
-        # already in the group. A failed lookup is left out of id2users, and
-        # add_user_to_group() retries it and logs the error
-        self.group_userids = set()
-        for userid in {self.email2user[email]['user_id'] for email in emails if email in self.email2user}:
-            try:
-                # https://docs.discourse.org/#tag/Users/operation/adminGetUser
-                user = self.discourse.admin.users._(userid).json.get({})
-            except DiscourseError as e:
-                current_app.logger.debug(f'{self._start_new_import.__qualname__}(): user id {userid} lookup failed: {e}')
-                continue
-            self.id2users[userid] = user
-            if any(grp.get('id') == self.communitygroupid for grp in user.get('groups', [])):
-                self.group_userids.add(userid)
-
     def import_new(self, after_membership_id=None, debug=False, debugrequests=False):
         """add club members whose membership_id is above the stored one to the community group
 
@@ -1111,17 +1107,13 @@ class RsuClubNewMembersCommunitySyncManager(RsuClubCommunitySyncManager):
                 # manual runs and first runs report every failure
                 if self.dryrun or after_membership_id is not None or state is None:
                     raise
-                now = datetime.now(timezone.utc).replace(tzinfo=None)
-                lastok = state.last_checked_at.replace(tzinfo=timezone.utc).astimezone()
-                msg = f'{e}; last successful run {lastok:%Y-%m-%d %H:%M %Z}'
-                if now - state.last_checked_at < RSU_FAILURE_REPORT_AFTER or state.failure_reported_at:
-                    current_app.logger.error(f'{self.import_new.__qualname__}(): {msg}')
-                    counts['failed'] = True
-                    return counts
-                state.failure_reported_at = now
-                db.session.commit()
-                # catch_errors logs this at ERROR and exits non-zero
-                raise RsuResponseError(msg) from e
+                def mark_reported(reported_at):
+                    state.failure_reported_at = reported_at
+                    db.session.commit()
+                report_rsu_failure(e, state.last_checked_at, state.failure_reported_at,
+                                   self.import_new.__qualname__, mark_reported)
+                counts['failed'] = True
+                return counts
 
             # kept at the baseline if the highest current membership has since ended
             highest = max([m['membership_id'] for m in allmembers]
@@ -1136,21 +1128,7 @@ class RsuClubNewMembersCommunitySyncManager(RsuClubCommunitySyncManager):
 
                 if svcusers:
                     self._start_new_import(set(svcusers))
-                    for svcuser in svcusers.values():
-                        groupuserkey = self.get_group_key_from_service_user(svcuser)
-                        if type(groupuserkey) is int:
-                            if groupuserkey in self.group_userids or groupuserkey in self.add_userids:
-                                counts['unchanged'] += 1
-                            else:
-                                counts['added'] += 1
-                        else:
-                            invite = self.invites.get(groupuserkey)
-                            if invite and self.communitygroupid in self.invitegroups.get(invite['id'], []):
-                                counts['unchanged'] += 1
-                            else:
-                                counts['invited'] += 1
-                        self.add_user_to_group(svcuser, groupuserkey)
-                    self._apply_changes()
+                    self._add_new_users(svcusers.values(), counts)
 
             # a dry run leaves the stored membership_id alone, so it can be repeated
             if not self.dryrun:

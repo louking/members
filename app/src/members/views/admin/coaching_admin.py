@@ -7,6 +7,7 @@ Training programs whose participants the coaching participant contacts page show
 
 # standard
 from datetime import date
+from re import fullmatch, escape
 
 # pypi
 from flask import current_app
@@ -16,7 +17,8 @@ from loutilities.timeu import asctime
 
 # homegrown
 from . import bp
-from ...model import db, LocalInterest, TrainingProgram, trainingprogram_openbehaviors, TRAININGPROGRAM_OPEN_AUTO
+from ...model import db, LocalInterest, TrainingProgram, trainingprogram_openbehaviors, TRAININGPROGRAM_OPEN_AUTO, \
+    TRAININGPROGRAM_GROUP_LEN, TRAININGPROGRAM_GROUP_PREFIX
 from ...coaching import program_is_open, RSU_TIMEOUT
 from ...helpers import make_runsignup_fluent_client
 from ...community import _rsu_get, RsuResponseError
@@ -28,8 +30,8 @@ adminguide = 'https://members.readthedocs.io/en/{docversion}/coaching-admin-guid
 
 isodate = asctime('%Y-%m-%d')
 
-trainingprogram_dbattrs = 'id,interest_id,name,rsu_race_id,openbehavior,opendate,closedate,isopen'.split(',')
-trainingprogram_formfields = 'rowid,interest_id,name,rsu_race_id,openbehavior,opendate,closedate,isopen'.split(',')
+trainingprogram_dbattrs = 'id,interest_id,name,rsu_race_id,openbehavior,opendate,closedate,isopen,communitygroup'.split(',')
+trainingprogram_formfields = 'rowid,interest_id,name,rsu_race_id,openbehavior,opendate,closedate,isopen,communitygroup'.split(',')
 trainingprogram_dbmapping = dict(zip(trainingprogram_dbattrs, trainingprogram_formfields))
 trainingprogram_formmapping = dict(zip(trainingprogram_formfields, trainingprogram_dbattrs))
 trainingprogram_dbmapping['opendate'] = lambda formrow: isodate.asc2dt(formrow['opendate']).date()
@@ -39,12 +41,14 @@ trainingprogram_formmapping['closedate'] = lambda dbrow: isodate.dt2asc(dbrow.cl
 # display only: whether coaches see the program today
 trainingprogram_dbmapping['isopen'] = '__readonly__'
 trainingprogram_formmapping['isopen'] = lambda dbrow: 'yes' if program_is_open(dbrow) else 'no'
+trainingprogram_dbmapping['communitygroup'] = lambda formrow: (formrow['communitygroup'] or '').strip() or None
 
 
 def trainingprogram_validate(action, formdata):
     '''
-    check the dates are valid and the close date isn't before the open date, and the
-    RunSignUp race id is a number and the race exists
+    check the dates are valid and the close date isn't before the open date, the
+    FSRC Community group is a valid group name, and the RunSignUp race id is a number
+    and the race exists
 
     :param action: editor action, e.g. 'create', 'edit'
     :param formdata: editor form data
@@ -62,6 +66,16 @@ def trainingprogram_validate(action, formdata):
             results.append({'name': field, 'status': 'must be a date, yyyy-mm-dd'})
     if len(dates) == 2 and dates['closedate'] < dates['opendate']:
         results.append({'name': 'closedate', 'status': 'must be on or after Open Date'})
+
+    # the name goes into FSRC Community API paths, so only the characters a Discourse
+    # group name can have. The full sync removes anyone who isn't a registrant, so the
+    # prefix keeps it from naming a club, committee or position group
+    group = (formdata.get('communitygroup') or '').strip()
+    maxrest = TRAININGPROGRAM_GROUP_LEN - len(TRAININGPROGRAM_GROUP_PREFIX)
+    if group and not fullmatch(escape(TRAININGPROGRAM_GROUP_PREFIX) + r'[A-Za-z0-9_.-]{1,%d}' % maxrest, group):
+        results.append({'name': 'communitygroup',
+                        'status': f'must be an FSRC Community group name starting with {TRAININGPROGRAM_GROUP_PREFIX}, '
+                                  f'then letters, digits, _ . or -'})
 
     race_id = str(formdata.get('rsu_race_id') or '').strip()
     if not race_id.isdigit():
@@ -127,6 +141,12 @@ trainingprograms_view = DbCrudApiInterestsRolePermissions(
         {'data': 'isopen', 'name': 'isopen', 'label': 'Open Now',
          'type': 'readonly',
          'fieldInfo': 'whether coaches see the program today',
+         },
+        {'data': 'communitygroup', 'name': 'communitygroup', 'label': 'FSRC Community Group',
+         'fieldInfo': 'FSRC Community group name, starting with train-, to sync the registrants of the race\'s latest '
+                      'event to, within '
+                      'minutes of registering. Programs with the same group must have the same race, and programs with the same race '
+                      'must not name different groups. Leave blank to not sync',
          },
     ],
     servercolumns=None,  # not server side

@@ -11,8 +11,9 @@ from click import argument, group, option
 
 # homegrown
 from scripts import catch_errors, ParameterError
-from members.community import RsuRaceCommunitySyncManager, RsuClubCommunitySyncManager, RsuClubNewMembersCommunitySyncManager, \
+from members.community import RsuClubCommunitySyncManager, RsuClubNewMembersCommunitySyncManager, \
     DbTagCommunitySyncManager, make_discourse_client
+from members.community_races import sync_programs, sync_new_registrants
 from members.community_taxonomy import fetch_all, build_docx
 from members.community_events import import_events as _import_events
 from members.community_review import check_pending_reviews
@@ -25,21 +26,78 @@ def community():
 
 @community.command()
 @argument('interest')
-@argument('raceid')
-@argument('communitygroupname')
+@option('--group', 'groupname', default=None, help='only sync this FSRC Community group')
 @option('--skipemail', is_flag=True, help='if set, skip sending email to new community user')
 @option('--dry-run', is_flag=True, help='Print the Discourse changes that would be made without making them')
 @option('--debug', is_flag=True, help='enable debug logging')
 @option('--debugrequests', is_flag=True, help='enable requests debug logging')
 @with_appcontext
 @catch_errors
-def syncrace(interest, raceid, communitygroupname, skipemail, dry_run, debug, debugrequests):
+def syncraces(interest, groupname, skipemail, dry_run, debug, debugrequests):
     """
-    Sync community group [communitygroupname] membership from RunSignup race
-    [raceid] participants within interest [interest]
+    Sync each community group named by a training program from RunSignup
+    registrants within interest [interest]. Training programs and their groups are
+    set in Super > Training Programs; a program without a group isn't synced. The
+    programs naming a group must have the same race; the group gets the registrants
+    of the race's latest event, and is emptied if that event has none. Adds and
+    removes.
     """
-    grpmgr = RsuRaceCommunitySyncManager(interest, raceid, communitygroupname, skipemail, dryrun=dry_run)
-    grpmgr.import_group(debug=debug, debugrequests=debugrequests)
+    results = sync_programs(interest, skipemail=skipemail, dryrun=dry_run, groupname=groupname,
+                            debug=debug, debugrequests=debugrequests)
+    if groupname is not None and not results:
+        raise ParameterError(f'no training program has FSRC Community group {groupname}')
+    if debug:
+        for group, result in results.items():
+            print(f"{group}: synced {result['registrants']} registrants of event {result['event_id']}")
+
+
+@community.command('syncraces-new')
+@argument('interest')
+@option('--group', 'groupname', default=None, help='only sync this FSRC Community group')
+@option('--skipemail', is_flag=True, help='if set, skip sending email to new community user')
+@option('--dry-run', is_flag=True, help='Print the Discourse changes that would be made without making them, '
+                                         'and leave the stored registration id alone')
+@option('--after-registration-id', type=int, default=None,
+        help='with --group, treat registrations above this id as new, instead of the stored value, '
+             'and poll even if registration is closed')
+@option('--debug', is_flag=True, help='enable debug logging, and print a summary even when nothing was added')
+@option('--debugrequests', is_flag=True, help='enable requests debug logging')
+@with_appcontext
+@catch_errors
+def syncraces_new(interest, groupname, skipemail, dry_run, after_registration_id, debug, debugrequests):
+    """
+    Add training program registrants who registered since the last run to each
+    community group named by a training program within interest [interest]. Only
+    the latest event of the programs' race is polled, and only while its
+    registration is open. New registrants are those whose registration id is above
+    the highest one stored by the last run; the first run for a group only records
+    it. Never removes anyone; the full syncraces handles removals. Intended to run
+    every few minutes via cron; prints nothing unless someone was added or invited,
+    or on a first run (or with --debug), so routine runs don't generate cron mail.
+    """
+    if after_registration_id is not None and groupname is None:
+        raise ParameterError('--after-registration-id needs --group')
+    results = sync_new_registrants(interest, skipemail=skipemail, dryrun=dry_run, groupname=groupname,
+                                   after_registration_id=after_registration_id,
+                                   debug=debug, debugrequests=debugrequests)
+    if groupname is not None and not results:
+        raise ParameterError(f'no training program has FSRC Community group {groupname}')
+
+    for name, counts in results.items():
+        # RunSignup failed; already logged at ERROR, and import_new() raises once the
+        # failure has gone on long enough to report
+        if counts['failed']:
+            if debug:
+                print(f"{name}: RunSignup request failed, see log")
+        elif counts['closed']:
+            if debug:
+                print(f"{name}: registration closed, not polled")
+        elif counts['initialized'] is not None:
+            print(f"{name}: first run, " + ('would record' if dry_run else 'recorded')
+                  + f" highest registration id {counts['initialized']}, no registrants added")
+        elif debug or counts['added'] or counts['invited']:
+            print(f"{name}: new={counts['new']} added={counts['added']} "
+                  f"invited={counts['invited']} unchanged={counts['unchanged']}")
 
 
 @community.command()
