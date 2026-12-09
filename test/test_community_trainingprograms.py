@@ -468,6 +468,19 @@ def test_full_sync_group_without_prefix_fails(programsetup, monkeypatch, tmp_pat
     assert fake._calls == []
 
 
+def test_full_sync_mods_group_fails(programsetup, monkeypatch, tmp_path, caplog):
+    programsetup['program'].communitygroup = 'train-fall-mods'
+    db.session.commit()
+    rsu = FakeRaceRsu(_open_events(), [])
+    fake = _patch(monkeypatch, tmp_path, rsu, _responses())
+
+    with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError, match='failed for train-fall-mods'):
+        sync_programs('fsrc')
+    assert "training program group train-fall-mods ends with -mods; a moderators group can't be synced" in caplog.text
+    assert rsu.calls == []
+    assert fake._calls == []
+
+
 def test_full_sync_concurrent_latest_events_fail(programsetup, monkeypatch, tmp_path):
     events = _open_events() + [_event(1300000, datetime(2026, 8, 11, 18, 0), datetime(2026, 6, 1, 0, 1),
                                       datetime(2026, 8, 1, 23, 59))]
@@ -815,6 +828,9 @@ def test_first_run_rsu_failure_raises(programsetup, monkeypatch, tmp_path):
     ('train-half mara', False),
     ('train-?x=1', False),
     ('train-' + 'x' * 59, False),
+    # the training group's moderators
+    ('train-halfmara-mods', False),
+    ('train-demo', True),
 ])
 def test_trainingprogram_validate_community_group(bareapp, group, ok):
     from members.views.admin.coaching_admin import trainingprogram_validate

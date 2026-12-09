@@ -55,8 +55,9 @@ group. The group holds the registrants of the race's latest event, the one that 
 added within a few minutes while that event's registration is open. Every few hours a full sync also removes
 anyone who is no longer registered, e.g., after a refund or transfer.
 
-The group's name must start with ``train-``, e.g., ``train-halfmara``. Since the sync removes everyone in the group
-who isn't a registrant, this keeps a program from naming a club, committee or position group by mistake.
+The group's name must start with ``train-``, e.g., ``train-halfmara``, and must not be a moderators group ending
+with ``-mods``, e.g., ``train-halfmara-mods``. Since the sync removes everyone in the group who isn't a registrant,
+this keeps a program from naming a club, committee, position or moderators group by mistake.
 
 The group keeps its registrants after the event is over. When the race is renewed on RunSignUp for the next
 season, the new event is the latest, so the full sync empties the group, and it fills again as people register

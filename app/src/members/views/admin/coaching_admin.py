@@ -18,7 +18,7 @@ from loutilities.timeu import asctime
 # homegrown
 from . import bp
 from ...model import db, LocalInterest, TrainingProgram, trainingprogram_openbehaviors, TRAININGPROGRAM_OPEN_AUTO, \
-    TRAININGPROGRAM_GROUP_LEN, TRAININGPROGRAM_GROUP_PREFIX
+    TRAININGPROGRAM_GROUP_LEN, TRAININGPROGRAM_GROUP_PREFIX, TRAININGPROGRAM_GROUP_MODS_SUFFIX
 from ...coaching import program_is_open, RSU_TIMEOUT
 from ...helpers import make_runsignup_fluent_client
 from ...community import _rsu_get, RsuResponseError
@@ -69,13 +69,18 @@ def trainingprogram_validate(action, formdata):
 
     # the name goes into FSRC Community API paths, so only the characters a Discourse
     # group name can have. The full sync removes anyone who isn't a registrant, so the
-    # prefix keeps it from naming a club, committee or position group
+    # prefix keeps it from naming a club, committee or position group, and the suffix
+    # check from naming the training group's moderators group
     group = (formdata.get('communitygroup') or '').strip()
     maxrest = TRAININGPROGRAM_GROUP_LEN - len(TRAININGPROGRAM_GROUP_PREFIX)
     if group and not fullmatch(escape(TRAININGPROGRAM_GROUP_PREFIX) + r'[A-Za-z0-9_.-]{1,%d}' % maxrest, group):
         results.append({'name': 'communitygroup',
                         'status': f'must be an FSRC Community group name starting with {TRAININGPROGRAM_GROUP_PREFIX}, '
                                   f'then letters, digits, _ . or -'})
+    elif group.endswith(TRAININGPROGRAM_GROUP_MODS_SUFFIX):
+        results.append({'name': 'communitygroup',
+                        'status': f'must not be a moderators group (ending with {TRAININGPROGRAM_GROUP_MODS_SUFFIX}); '
+                                  f'name the training group itself'})
 
     race_id = str(formdata.get('rsu_race_id') or '').strip()
     if not race_id.isdigit():

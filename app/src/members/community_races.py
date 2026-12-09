@@ -40,7 +40,7 @@ from .community import RsuUserCommunitySyncManager, RsuResponseError, _rsu_get, 
     report_rsu_failure, COMMUNITY_LOCKFILE
 from .helpers import make_runsignup_fluent_client
 from .model import db, TrainingProgram, TrainingProgramSyncState, Membership, Member, localinterest_query_params, \
-    TRAININGPROGRAM_GROUP_PREFIX
+    TRAININGPROGRAM_GROUP_PREFIX, TRAININGPROGRAM_GROUP_MODS_SUFFIX
 
 # participants fetched per RunSignup call
 PROGRAM_PARTICIPANTS_PER_PAGE = 2500
@@ -482,14 +482,20 @@ def _race_groups(interest):
 
 def _check_group_name(groupname):
     '''
-    :raises ValueError: the group's name doesn't start with TRAININGPROGRAM_GROUP_PREFIX.
-        The full sync removes anyone who isn't a registrant, so this keeps a program
-        from naming a club, committee or position group. The Training Programs view
-        checks it too, but not for rows saved before the check existed
+    The full sync removes anyone who isn't a registrant, so this keeps a program from
+    naming a club, committee or position group, or a training group's moderators group.
+    The Training Programs view checks it too, but not for rows saved before the check
+    existed
+
+    :raises ValueError: the group's name doesn't start with TRAININGPROGRAM_GROUP_PREFIX,
+        or ends with TRAININGPROGRAM_GROUP_MODS_SUFFIX
     '''
     if not groupname.startswith(TRAININGPROGRAM_GROUP_PREFIX):
         raise ValueError(f'training program group {groupname} doesn\'t start with {TRAININGPROGRAM_GROUP_PREFIX}; '
                          f'only a training program group can be synced')
+    if groupname.endswith(TRAININGPROGRAM_GROUP_MODS_SUFFIX):
+        raise ValueError(f'training program group {groupname} ends with {TRAININGPROGRAM_GROUP_MODS_SUFFIX}; '
+                         f'a moderators group can\'t be synced')
 
 
 def _race_id(groupname, race_ids, race_groups):
@@ -519,8 +525,8 @@ def sync_programs(interest, skipemail=False, dryrun=False, groupname=None, debug
     registrants of the race's latest event, remove anyone else
 
     See TrainingProgramCommunitySyncManager.import_group(). A group that fails,
-    including one whose name lacks the train- prefix, whose programs name more than
-    one race or share their race with another group, is logged at ERROR and the rest
+    including one whose name lacks the train- prefix or ends with -mods, whose
+    programs name more than one race or share their race with another group, is logged at ERROR and the rest
     are still synced.
 
     :param interest: interest short name
@@ -554,8 +560,8 @@ def sync_new_registrants(interest, skipemail=False, dryrun=False, groupname=None
 
     Holds COMMUNITY_LOCKFILE for the whole run. A group whose RunSignup failure is
     reported (see TrainingProgramCommunitySyncManager.import_new()), whose Discourse
-    calls fail, whose name lacks the train- prefix, or whose programs name more than
-    one race or share their race with another group is logged at ERROR, and the rest
+    calls fail, whose name lacks the train- prefix or ends with -mods, or whose
+    programs name more than one race or share their race with another group is logged at ERROR, and the rest
     are still synced.
 
     :param interest: interest short name

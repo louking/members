@@ -1369,6 +1369,8 @@ TRAININGPROGRAM_NAME_LEN = 128
 TRAININGPROGRAM_GROUP_LEN = 64
 # a training program's group must start with this, so it can't name a club, committee or position group
 TRAININGPROGRAM_GROUP_PREFIX = 'train-'
+# ...and mustn't end with this, the training group's moderators group, e.g., train-halfmara-mods
+TRAININGPROGRAM_GROUP_MODS_SUFFIX = '-mods'
 trainingprogram_openbehaviors = 'auto,open,closed'.split(',')
 TRAININGPROGRAM_OPEN_AUTO = 'auto'
 TRAININGPROGRAM_OPEN_OPEN = 'open'
@@ -1384,8 +1386,8 @@ class TrainingProgram(Base):
     A program with a communitygroup has the registrants of its race's latest event
     synced to that FSRC Community group (#740), see community_races. The programs
     naming a group must share one race, e.g., the seasons of one program, and the
-    group's name must start with TRAININGPROGRAM_GROUP_PREFIX. The sync doesn't use
-    opendate or closedate.
+    group's name must start with TRAININGPROGRAM_GROUP_PREFIX and not end with
+    TRAININGPROGRAM_GROUP_MODS_SUFFIX. The sync doesn't use opendate or closedate.
     '''
     __tablename__ = 'trainingprogram'
     id                  = Column(Integer(), primary_key=True)
