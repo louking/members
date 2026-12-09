@@ -18,8 +18,7 @@ from flask import current_app
 from loutilities.user.roles import ROLE_SUPER_ADMIN
 
 # homegrown
-from .community import _rsu_get
-from .helpers import get_tags_users
+from .helpers import get_tags_users, rsu_get
 from .model import Tag, LocalUser, TrainingProgram, TRAININGPROGRAM_OPEN_AUTO, TRAININGPROGRAM_OPEN_OPEN
 
 # users who resolve to this tag (directly or through a current position) can see the
@@ -179,11 +178,11 @@ def program_event_ids(rsu, program):
     :param rsu: fluent RunSignUp client, from helpers.make_runsignup_fluent_client()
     :param program: TrainingProgram
     :return: [event_id, ...]
-    :raises community.RsuResponseError: the RunSignUp request failed
+    :raises RsuResponseError: the RunSignUp request failed
     '''
     # https://runsignup.com/API/race/:race_id/GET
-    race = _rsu_get(rsu.race._(program.rsu_race_id).params({'most_recent_events_only': 'F'}),
-                    f'race {program.rsu_race_id}', timeout=RSU_TIMEOUT)['race']
+    race = rsu_get(rsu.race._(program.rsu_race_id).params({'most_recent_events_only': 'F'}),
+                   f'race {program.rsu_race_id}', timeout=RSU_TIMEOUT)['race']
     event_ids = []
     for event in race.get('events') or []:
         # start_time is e.g., '8/11/2026 18:00'
@@ -207,7 +206,7 @@ def fetch_program_contacts(rsu, race_id, event_ids):
     :param race_id: RunSignUp race id
     :param event_ids: the program's events, from program_event_ids()
     :return: [participant_contact(), ...] sorted by last name, first name
-    :raises community.RsuResponseError: a RunSignUp request failed
+    :raises RsuResponseError: a RunSignUp request failed
     '''
     if not event_ids:
         return []
@@ -218,7 +217,7 @@ def fetch_program_contacts(rsu, race_id, event_ids):
     while True:
         # https://runsignup.com/API/race/:race_id/participants/GET
         # one entry per event, each with its own participants list
-        resp = _rsu_get(rsu.race._(race_id).participants.params({
+        resp = rsu_get(rsu.race._(race_id).participants.params({
                             'event_id': event_ids,
                             'page': page,
                             'results_per_page': PARTICIPANTS_PER_PAGE,

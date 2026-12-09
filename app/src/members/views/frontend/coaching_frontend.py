@@ -16,8 +16,7 @@ from flask_security import current_user, auth_required
 
 # homegrown
 from . import bp
-from ...helpers import localinterest, make_runsignup_fluent_client
-from ...community import RsuResponseError
+from ...helpers import localinterest, make_runsignup_fluent_client, RsuResponseError
 from ...coaching import (fetch_program_contacts, program_event_ids, can_view_participant_contacts,
                          open_programs)
 

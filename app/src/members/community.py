@@ -4,12 +4,10 @@
 # stdlib
 import json
 import random
-import re
 import time
 from pathlib import Path
 
 # pypi
-import requests
 from flask import current_app, g
 from fluent_discourse import Discourse, DiscourseError
 from fasteners import InterProcessLock
@@ -89,55 +87,6 @@ def normalize_email(email):
     whitespace, which some stored member emails have (#758)
     """
     return (email or '').strip().lower()
-
-
-class RsuResponseError(RuntimeError):
-    """RunSignup request failed or returned something other than the expected JSON"""
-
-
-def _redact_rsu(text):
-    """remove RunSignup credentials from text that goes to the log or cron mail
-
-    The credentials are query parameters, so a requests exception message or an
-    error page that echoes the URL would otherwise carry them.
-    """
-    text = re.sub(r'(api_key|api_secret|rsu_api_reg)=[^&\s\'"<>]*', r'\1=***', text)
-    for key in ('RSU_KEY', 'RSU_SECRET', 'RSU_API_REG_TOKEN', 'RSU_API_REG_SECRET'):
-        value = current_app.config.get(key)
-        if value:
-            text = text.replace(str(value), '***')
-    return text
-
-
-def _rsu_get(endpoint, what, timeout=None):
-    """send a RunSignup GET and return the decoded JSON body
-
-    :param endpoint: fluent client request, e.g. rsu.club._(id).members.params({...})
-    :param what: short description of the request, for the error message
-    :param timeout: seconds to wait for RunSignup to connect and to send data, or None
-        to wait indefinitely. A timeout raises RsuResponseError like any failed request
-    :raises RsuResponseError: the request failed, the status isn't 2xx, the body
-        isn't JSON, or the body is a RunSignup error object
-    """
-    def snippet(text):
-        text = _redact_rsu(' '.join((text or '').split()))
-        return text[:200] if text else '(empty body)'
-
-    try:
-        resp = endpoint.get(timeout=timeout) if timeout else endpoint.get()
-    except requests.RequestException as e:
-        raise RsuResponseError(f'RunSignup {what}: request failed: {_redact_rsu(str(e))}') from None
-    if not resp.ok:
-        raise RsuResponseError(f'RunSignup {what}: HTTP {resp.status_code}: {snippet(resp.text)}')
-    try:
-        data = resp.json()
-    except ValueError as e:
-        raise RsuResponseError(f'RunSignup {what}: HTTP {resp.status_code}, response is not JSON: '
-                               f'{snippet(resp.text)}') from e
-    # RunSignup reports some errors as {"error": {...}} with a 200 status
-    if isinstance(data, dict) and 'error' in data:
-        raise RsuResponseError(f'RunSignup {what}: error response: {_redact_rsu(str(data["error"]))}')
-    return data
 
 
 def report_rsu_failure(error, last_checked_at, failure_reported_at, caller, mark_reported):
@@ -347,7 +296,7 @@ class _ReadOnlyDiscourse:
 
 # homegrown
 from .sync import SyncManager
-from .helpers import get_tags_users, make_runsignup_fluent_client
+from .helpers import get_tags_users, make_runsignup_fluent_client, rsu_get, RsuResponseError
 from .model import db, Tag, RsuClubSyncState, localinterest_query_params
 
 
@@ -427,8 +376,8 @@ class RsuClubSyncManager(SyncManager):
         while True:
             # https://runsignup.com/API/club/:club_id/members/GET
             current_app.logger.debug(f'{self.get_users_from_service.__qualname__}(): retrieving club {self.clubid} members page {page}')
-            resp = _rsu_get(self.rsu.club._(self.clubid).members.params({'current_members_only': 'T', 'page':page}),
-                            f'club {self.clubid} members page {page}')
+            resp = rsu_get(self.rsu.club._(self.clubid).members.params({'current_members_only': 'T', 'page':page}),
+                           f'club {self.clubid} members page {page}')
             pagemembers = resp.pop('club_members', [])
             
             # jump out of loop if we're done
@@ -1051,8 +1000,8 @@ class RsuClubNewMembersCommunitySyncManager(RsuClubCommunitySyncManager):
             }
             if registered_after is not None:
                 params['registered_after_timestamp'] = registered_after
-            resp = _rsu_get(self.rsu.club._(self.clubid).members.params(params),
-                            f'club {self.clubid} members page {page}')
+            resp = rsu_get(self.rsu.club._(self.clubid).members.params(params),
+                           f'club {self.clubid} members page {page}')
             pagemembers = resp.pop('club_members', [])
             members.extend(pagemembers)
             # a short page is the last one, so a normal run stops after one call

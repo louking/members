@@ -36,9 +36,8 @@ from fasteners import InterProcessLock
 from fluent_discourse import DiscourseError
 
 # homegrown
-from .community import RsuUserCommunitySyncManager, RsuResponseError, _rsu_get, normalize_email, \
-    report_rsu_failure, COMMUNITY_LOCKFILE
-from .helpers import make_runsignup_fluent_client
+from .community import RsuUserCommunitySyncManager, normalize_email, report_rsu_failure, COMMUNITY_LOCKFILE
+from .helpers import make_runsignup_fluent_client, rsu_get, RsuResponseError
 from .model import db, TrainingProgram, TrainingProgramSyncState, Membership, Member, localinterest_query_params, \
     TRAININGPROGRAM_GROUP_PREFIX, TRAININGPROGRAM_GROUP_MODS_SUFFIX
 
@@ -76,7 +75,7 @@ def fetch_race(rsu, race_id):
     '''
     # https://runsignup.com/API/race/:race_id/GET
     # no timeout: cron has no one waiting
-    return _rsu_get(rsu.race._(race_id).params({'most_recent_events_only': 'F'}), f'race {race_id}')['race']
+    return rsu_get(rsu.race._(race_id).params({'most_recent_events_only': 'F'}), f'race {race_id}')['race']
 
 
 def latest_event(race):
@@ -141,8 +140,8 @@ def fetch_registrants(rsu, race_id, event_id, after_registration_id=None):
     while True:
         # https://runsignup.com/API/race/:race_id/participants/GET
         # one entry per event, each with its own participants list
-        resp = _rsu_get(rsu.race._(race_id).participants.params(dict(params, page=page)),
-                        f'race {race_id} event {event_id} participants page {page}')
+        resp = rsu_get(rsu.race._(race_id).participants.params(dict(params, page=page)),
+                       f'race {race_id} event {event_id} participants page {page}')
         count = 0
         for entry in resp:
             participants = entry.get('participants') or []

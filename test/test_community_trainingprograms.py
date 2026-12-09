@@ -12,7 +12,7 @@ import pytest
 
 # homegrown
 from members import community, community_races
-from members.community import RsuResponseError
+from members.helpers import RsuResponseError
 from members.community_races import sync_programs, sync_new_registrants, latest_event, membership_emails, \
     REGISTRATION_CLOSE_MARGIN
 from members.model import db, LocalInterest, TrainingProgram, TrainingProgramSyncState, Member, Membership

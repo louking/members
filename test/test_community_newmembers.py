@@ -15,6 +15,7 @@ import requests
 # homegrown
 from members import community
 from members.community import RsuClubNewMembersCommunitySyncManager
+from members.helpers import rsu_get, RsuResponseError
 from members.model import db, LocalInterest, RsuClubSyncState
 from loutilities.user.model import Interest
 from fakediscourse import FakeDiscourse
@@ -420,15 +421,15 @@ class _Endpoint:
     (_Endpoint(exc=requests.exceptions.ConnectionError('connection refused')), 'request failed: connection refused'),
 ])
 def test_rsu_get_errors(bareapp, endpoint, expected):
-    with bareapp.app_context(), pytest.raises(community.RsuResponseError) as excinfo:
-        community._rsu_get(endpoint, 'club 1234 members page 1')
+    with bareapp.app_context(), pytest.raises(RsuResponseError) as excinfo:
+        rsu_get(endpoint, 'club 1234 members page 1')
     assert 'RunSignup club 1234 members page 1' in str(excinfo.value)
     assert expected in str(excinfo.value)
 
 
 def test_rsu_get_returns_json(bareapp):
     with bareapp.app_context():
-        assert community._rsu_get(_Endpoint(_FakeResponse({'club_members': []})), 'x') == {'club_members': []}
+        assert rsu_get(_Endpoint(_FakeResponse({'club_members': []})), 'x') == {'club_members': []}
 
 
 class _TimeoutEndpoint:
@@ -447,7 +448,7 @@ class _TimeoutEndpoint:
 def test_rsu_get_no_timeout_by_default(bareapp):
     endpoint = _TimeoutEndpoint()
     with bareapp.app_context():
-        community._rsu_get(endpoint, 'x')
+        rsu_get(endpoint, 'x')
     # the sync commands don't pass a timeout, so get() is called as before
     assert endpoint.calls == [{}]
 
@@ -455,13 +456,13 @@ def test_rsu_get_no_timeout_by_default(bareapp):
 def test_rsu_get_passes_timeout(bareapp):
     endpoint = _TimeoutEndpoint()
     with bareapp.app_context():
-        community._rsu_get(endpoint, 'x', timeout=15)
+        rsu_get(endpoint, 'x', timeout=15)
     assert endpoint.calls == [{'timeout': 15}]
 
 
 def test_rsu_get_timeout_raises_response_error(bareapp):
-    with bareapp.app_context(), pytest.raises(community.RsuResponseError) as excinfo:
-        community._rsu_get(_TimeoutEndpoint(timesout=True), 'race 53524', timeout=15)
+    with bareapp.app_context(), pytest.raises(RsuResponseError) as excinfo:
+        rsu_get(_TimeoutEndpoint(timesout=True), 'race 53524', timeout=15)
     assert 'RunSignup race 53524: request failed: Read timed out' in str(excinfo.value)
 
 
@@ -510,7 +511,7 @@ def test_short_rsu_failure_logged_not_raised(interestsetup, monkeypatch, tmp_pat
 def test_rsu_failure_past_threshold_reported_once(interestsetup, monkeypatch, tmp_path, caplog):
     _store_checked(interestsetup, timedelta(hours=1, minutes=5))
 
-    with pytest.raises(community.RsuResponseError) as excinfo:
+    with pytest.raises(RsuResponseError) as excinfo:
         _run_failing(monkeypatch, tmp_path)
     assert 'last successful run' in str(excinfo.value)
     db.session.expire_all()
@@ -539,14 +540,14 @@ def test_successful_run_clears_failure_reported(interestsetup, monkeypatch, tmp_
 def test_manual_run_rsu_failure_always_raises(interestsetup, monkeypatch, tmp_path, kwargs):
     _store_checked(interestsetup, timedelta(minutes=5))
 
-    with pytest.raises(community.RsuResponseError):
+    with pytest.raises(RsuResponseError):
         _run_failing(monkeypatch, tmp_path, **kwargs)
     db.session.expire_all()
     assert RsuClubSyncState.query.one().failure_reported_at is None
 
 
 def test_first_run_rsu_failure_raises(interestsetup, monkeypatch, tmp_path):
-    with pytest.raises(community.RsuResponseError):
+    with pytest.raises(RsuResponseError):
         _run_failing(monkeypatch, tmp_path)
     assert RsuClubSyncState.query.count() == 0
 
@@ -559,8 +560,8 @@ def test_rsu_get_redacts_credentials(bareapp):
     page = _FakeResponse(None, status_code=500, text='error for ?api_key=abc&format=json, secret sekrit123')
     for endpoint in (_Endpoint(exc=exc), _Endpoint(page)):
         with bareapp.app_context():
-            with pytest.raises(community.RsuResponseError) as excinfo:
-                community._rsu_get(endpoint, 'club 1234 members page 1')
+            with pytest.raises(RsuResponseError) as excinfo:
+                rsu_get(endpoint, 'club 1234 members page 1')
         msg = str(excinfo.value)
         assert 'abc' not in msg
         assert 'sekrit123' not in msg

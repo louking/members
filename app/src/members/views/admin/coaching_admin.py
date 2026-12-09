@@ -20,8 +20,7 @@ from . import bp
 from ...model import db, LocalInterest, TrainingProgram, trainingprogram_openbehaviors, TRAININGPROGRAM_OPEN_AUTO, \
     TRAININGPROGRAM_GROUP_LEN, TRAININGPROGRAM_GROUP_PREFIX, TRAININGPROGRAM_GROUP_MODS_SUFFIX
 from ...coaching import program_is_open, RSU_TIMEOUT
-from ...helpers import make_runsignup_fluent_client
-from ...community import _rsu_get, RsuResponseError
+from ...helpers import make_runsignup_fluent_client, rsu_get, RsuResponseError
 from ...version import __docversion__
 
 coaching_admin_roles = [ROLE_SUPER_ADMIN]
@@ -89,8 +88,8 @@ def trainingprogram_validate(action, formdata):
 
     try:
         # https://runsignup.com/API/race/:race_id/GET
-        _rsu_get(make_runsignup_fluent_client().race._(int(race_id)).params({'most_recent_events_only': 'T'}),
-                 f'race {race_id}', timeout=RSU_TIMEOUT)
+        rsu_get(make_runsignup_fluent_client().race._(int(race_id)).params({'most_recent_events_only': 'T'}),
+                f'race {race_id}', timeout=RSU_TIMEOUT)
     except RsuResponseError as e:
         current_app.logger.info(f'trainingprogram_validate(): {e}')
         results.append({'name': 'rsu_race_id', 'status': 'RunSignUp has no race with this id, or could not be reached'})

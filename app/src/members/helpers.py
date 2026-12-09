@@ -4,11 +4,12 @@ helpers - commonly needed utilities
 '''
 # standard
 from json import dumps
-from re import compile
+from re import compile, sub
 from datetime import date
 
 # pypi
 from flask import g, current_app
+from requests import RequestException
 from sqlalchemy import inspect
 from running.runsignup import RunSignUp
 from running.runsignup_fluent import RunSignupFluent
@@ -58,6 +59,52 @@ def make_runsignup_fluent_client(**kwargs):
     :param kwargs: additional RunSignupFluent() arguments, e.g. debug=True
     '''
     return RunSignupFluent(**_rsu_credentials(), **kwargs)
+
+class RsuResponseError(RuntimeError):
+    """RunSignup request failed or returned something other than the expected JSON"""
+
+def _redact_rsu(text):
+    """remove RunSignup credentials from text that goes to the log or cron mail
+
+    The credentials are query parameters, so a requests exception message or an
+    error page that echoes the URL would otherwise carry them.
+    """
+    text = sub(r'(api_key|api_secret|rsu_api_reg)=[^&\s\'"<>]*', r'\1=***', text)
+    for key in ('RSU_KEY', 'RSU_SECRET', 'RSU_API_REG_TOKEN', 'RSU_API_REG_SECRET'):
+        value = current_app.config.get(key)
+        if value:
+            text = text.replace(str(value), '***')
+    return text
+
+def rsu_get(endpoint, what, timeout=None):
+    """send a RunSignup GET and return the decoded JSON body
+
+    :param endpoint: fluent client request, e.g. rsu.club._(id).members.params({...})
+    :param what: short description of the request, for the error message
+    :param timeout: seconds to wait for RunSignup to connect and to send data, or None
+        to wait indefinitely. A timeout raises RsuResponseError like any failed request
+    :raises RsuResponseError: the request failed, the status isn't 2xx, the body
+        isn't JSON, or the body is a RunSignup error object
+    """
+    def snippet(text):
+        text = _redact_rsu(' '.join((text or '').split()))
+        return text[:200] if text else '(empty body)'
+
+    try:
+        resp = endpoint.get(timeout=timeout) if timeout else endpoint.get()
+    except RequestException as e:
+        raise RsuResponseError(f'RunSignup {what}: request failed: {_redact_rsu(str(e))}') from None
+    if not resp.ok:
+        raise RsuResponseError(f'RunSignup {what}: HTTP {resp.status_code}: {snippet(resp.text)}')
+    try:
+        data = resp.json()
+    except ValueError as e:
+        raise RsuResponseError(f'RunSignup {what}: HTTP {resp.status_code}, response is not JSON: '
+                               f'{snippet(resp.text)}') from e
+    # RunSignup reports some errors as {"error": {...}} with a 200 status
+    if isinstance(data, dict) and 'error' in data:
+        raise RsuResponseError(f'RunSignup {what}: error response: {_redact_rsu(str(data["error"]))}')
+    return data
 
 def get_race_participants(rsu, race_id, event_id):
     '''
