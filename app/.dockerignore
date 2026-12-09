@@ -1,0 +1,3 @@
+# webassets build output and cache, written at runtime (#760); never ship them in the image
+src/members/static/gen
+src/members/static/.webassets-cache
