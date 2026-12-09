@@ -29,6 +29,7 @@ from scripts.membership_cli import membership
 from scripts.task_cli import task
 from scripts.community_cli import community
 from scripts.organization_cli import organization
+from scripts.assets_cli import build_assets
 
 class MembersCli():
     # adapted from flask-migrate.Migrate
@@ -64,3 +65,10 @@ class OrganizationCli():
 
         # need this for each command group
         app.cli.add_command(organization)
+
+class AssetsCli():
+    # adapted from flask-migrate.Migrate
+    def __init__(self, app, db):
+
+        # build js/css bundles at container start, see #760
+        app.cli.add_command(build_assets)

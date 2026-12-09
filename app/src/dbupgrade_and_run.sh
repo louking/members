@@ -38,4 +38,16 @@ fi
 
 flask db upgrade
 
+# build the js/css bundles in the background so the first page request after a deploy
+# doesn't wait for them, and start the app right away (#760). Output goes to the
+# container log (docker compose logs app). If the build fails, the bundles are built on
+# their first page request, as before.
+(
+    if nice -n 10 flask build-assets; then
+        echo "build-assets: background build finished"
+    else
+        echo "build-assets: background build failed, exit status $?"
+    fi
+) &
+
 exec "$@"
