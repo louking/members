@@ -63,6 +63,13 @@ The group keeps its registrants after the event is over. When the race is renewe
 season, the new event is the latest, so the full sync empties the group, and it fills again as people register
 for the new season.
 
+Set **FSRC Community Group** on a program for the first time after its race has been renewed for the new season,
+and before registration opens. The first sync then only empties the group, and registrants are added as they
+register. If the group is set before the renewal, the sync fills the group with the previous season's
+registrants and emails an invite to each one who has no FSRC Community account. The first sync also removes
+anyone already in the group who isn't a registrant, including coaches and moderators. Put them in the program's
+moderators group instead, e.g., ``train-halfmara-mods``, which the sync doesn't change.
+
 The program's **Open Date** and **Close Date** don't affect the sync. They only control what coaches see.
 
 Several programs can name the same group, e.g., the spring and fall seasons of a program, which are events in one
