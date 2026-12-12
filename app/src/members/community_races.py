@@ -354,7 +354,7 @@ class TrainingProgramCommunitySyncManager(RsuUserCommunitySyncManager):
             and poll even if registration isn't open, for testing with a dry run or to
             recover from a wrong stored value
         :rtype: dict with counts 'new' (registrations above the stored
-            registration_id), 'added', 'invited', 'unchanged' (see
+            registration_id), 'added', 'invited', 'unchanged', 'excluded' (see
             CommunitySyncManager._add_new_users()), 'initialized' (the registration_id
             recorded by a first run, else None), 'closed' (True if registration isn't
             open, so the participants weren't polled) and 'failed' (True if RunSignup
@@ -364,7 +364,7 @@ class TrainingProgramCommunitySyncManager(RsuUserCommunitySyncManager):
             RSU_FAILURE_REPORT_AFTER and that hasn't been reported yet
         :raises ValueError: see latest_event()
         '''
-        counts = {'new': 0, 'added': 0, 'invited': 0, 'unchanged': 0, 'initialized': None,
+        counts = {'new': 0, 'added': 0, 'invited': 0, 'unchanged': 0, 'excluded': 0, 'initialized': None,
                   'closed': False, 'failed': False}
         state = self._state()
         manual = self.dryrun or after_registration_id is not None

@@ -79,6 +79,10 @@ CLUB_MEMBERS_FILTER_MARGIN = timedelta(days=1)
 # successful run for this long, and only once per outage (#757)
 RSU_FAILURE_REPORT_AFTER = timedelta(hours=1)
 
+# someone removed from a dependent group is added back if they qualify again within
+# this long, see CommunityGroupRemoval (#750)
+GROUP_REMOVAL_KEEP = timedelta(days=365)
+
 
 def normalize_email(email):
     """strip and lowercase an email address from a sync source
@@ -297,7 +301,8 @@ class _ReadOnlyDiscourse:
 # homegrown
 from .sync import SyncManager
 from .helpers import get_tags_users, make_runsignup_fluent_client, rsu_get, RsuResponseError
-from .model import db, Tag, RsuClubSyncState, localinterest_query_params
+from .model import db, Tag, RsuClubSyncState, CommunityGroupDependency, CommunityGroupRemoval, \
+    localinterest_query_params
 
 
 def run_query_paged(discourse, query_id, params=None, page_size=1000):
@@ -413,9 +418,19 @@ class CommunitySyncManager(SyncManager):
         """_summary_
 
         """
+        self.interest = interest
         self.communitygroupname = communitygroupname
         self.skipemail = skipemail
         self.dryrun = dryrun
+        # see _load_dependencies()
+        self.required_groups = []
+        self.dependent_groups = []
+        self.requirements = {}
+        # see _group_id()
+        self._groupids = {}
+        self._groupcounts = {}
+        self._grouppage = 0
+        self._groupsdone = False
 
         self.discourse = make_discourse_client(interest)
         if dryrun:
@@ -433,23 +448,25 @@ class CommunitySyncManager(SyncManager):
         email = self.get_email(svcuser)
         return self.email2user[email]['user_id'] if email in self.email2user else email
     
-    def _run_query_paged(self, query_id, page_size=1000):
+    def _run_query_paged(self, query_id, params=None, page_size=1000):
         """Run a Data Explorer query collecting all pages of results.
 
         :param query_id: Discourse Data Explorer query id
+        :param params: extra query params, see run_query_paged()
         :param page_size: rows per page; must match the :page_size SQL parameter default
         :returns: (columns, rows) where rows is the combined list across all pages
         """
-        return run_query_paged(self.discourse, query_id, page_size=page_size)
+        return run_query_paged(self.discourse, query_id, params=params, page_size=page_size)
 
-    def _skip_for_dryrun(self, description):
+    def _skip_for_dryrun(self, description, groupname=None):
         """in dry-run mode, print the Discourse write that would be made
 
         :param description: what the write would do
+        :param groupname: group the write is for, default self.communitygroupname
         :rtype: bool, True if the write should be skipped
         """
         if self.dryrun:
-            print(f'  [DRY RUN] {self.communitygroupname}: {description}')
+            print(f'  [DRY RUN] {groupname or self.communitygroupname}: {description}')
         return self.dryrun
 
     def _invite_needs_renewal(self, invite):
@@ -471,13 +488,15 @@ class CommunitySyncManager(SyncManager):
         """
         return self.now + timedelta(days=INVITE_EXPIRY_DAYS + random.uniform(0, INVITE_EXPIRY_SPREAD_DAYS))
 
-    def _update_invite(self, invite, group_ids, renew, caller):
+    def _update_invite(self, invite, group_ids, renew, caller, groupname=None):
         """update an existing invite's groups, and optionally renew its expiration
 
         :param invite: invite record from self.invites
         :param group_ids: complete list of group ids the invite should target
         :param renew: True to push the expiration out, see _new_expires_at()
         :param caller: qualname of calling method, for logging
+        :param groupname: group the update is for, for a dry run's output, default
+            self.communitygroupname
         """
         email = invite['email']
         body = {
@@ -493,7 +512,7 @@ class CommunitySyncManager(SyncManager):
                                  + (f' expires_at {body["expires_at"]}' if renew else ''))
         if self._skip_for_dryrun(f'update invite {invite["id"]} for {email}: group_ids {body["group_ids"]}'
                                  + (f', expires_at {invite["expires_at"].isoformat()} -> {body["expires_at"]}'
-                                    if renew else '')):
+                                    if renew else ''), groupname):
             return
         # interface reverse engineered from Discourse web app
         try:
@@ -516,6 +535,7 @@ class CommunitySyncManager(SyncManager):
         self._fetch_users()
         self._fetch_group_id()
         self._fetch_invites()
+        self._load_dependencies()
 
         super().start_import()
 
@@ -540,22 +560,126 @@ class CommunitySyncManager(SyncManager):
 
     def _fetch_group_id(self):
         """look up the id of self.communitygroupname, saved in self.communitygroupid"""
-        # https://docs.discourse.org/#tag/Groups/operation/listGroups
-        self.communitygroupid = None
-        page = 0
-        while not self.communitygroupid:
-            resp = self.discourse.groups.json.get({'page': page})
-            page_groups = resp.get('groups', [])
-            if not page_groups:
-                break
-            for group in page_groups:
-                if group['name'] == self.communitygroupname:
-                    self.communitygroupid = group['id']
-                    break
-            page += 1
-        if not self.communitygroupid:
-            raise ValueError(f'{self.start_import.__qualname__}(): community group {self.communitygroupname} not found in Discourse')
+        self.communitygroupid = self._group_id(self.communitygroupname)
         current_app.logger.debug(f'{self.start_import.__qualname__}(): community group {self.communitygroupname} has id {self.communitygroupid}')
+
+    def _group_id(self, groupname):
+        """look up a community group's id
+
+        Group list pages are fetched only until the group is found, and kept for the
+        next lookup.
+
+        :param groupname: community group name
+        :rtype: int
+        :raises ValueError: no such group
+        """
+        # https://docs.discourse.org/#tag/Groups/operation/listGroups
+        while groupname not in self._groupids and not self._groupsdone:
+            resp = self.discourse.groups.json.get({'page': self._grouppage})
+            page_groups = resp.get('groups', [])
+            # stop on an empty page, or on a page with nothing new, in case the
+            # endpoint ever ignores page
+            if not page_groups or all(grp['name'] in self._groupids for grp in page_groups):
+                self._groupsdone = True
+                break
+            for grp in page_groups:
+                self._groupids[grp['name']] = grp['id']
+                self._groupcounts[grp['name']] = grp.get('user_count') or 0
+            self._grouppage += 1
+        if groupname not in self._groupids:
+            raise ValueError(f'{self._group_id.__qualname__}(): community group {groupname} not found in Discourse')
+        return self._groupids[groupname]
+
+    def _load_dependencies(self):
+        """look up the community group dependencies for this group (#750)
+
+        Sets self.required_groups, the groups whose members (or people invited to them)
+        alone may be in this group, and self.dependent_groups, the groups which require
+        this group. See CommunityGroupDependency. self.requirements has every dependent
+        group's set of required groups.
+        """
+        g.interest = self.interest
+        localinterest = localinterest_query_params()['interest']
+        dependencies = CommunityGroupDependency.query.filter_by(interest=localinterest).all()
+        self.requirements = {}
+        for dependency in dependencies:
+            for dep in dependency.dependents:
+                self.requirements.setdefault(dep.groupname, set()).add(dependency.requiredgroup)
+        self.required_groups = sorted(d.requiredgroup for d in dependencies
+                                      if any(dep.groupname == self.communitygroupname for dep in d.dependents))
+        self.dependent_groups = sorted({dep.groupname for d in dependencies
+                                        if d.requiredgroup == self.communitygroupname for dep in d.dependents})
+        if self.required_groups or self.dependent_groups:
+            current_app.logger.debug(f'{self._load_dependencies.__qualname__}(): {self.communitygroupname} requires '
+                                     f'{self.required_groups}, required by {self.dependent_groups}')
+
+    def _fetch_group_member_ids(self, groupname):
+        """get the user ids of a community group's members
+
+        Uses a Data Explorer query, since the group members endpoint returns 50 per call.
+
+        :param groupname: community group name
+        :rtype: set of user ids
+        :raises ValueError: the query isn't configured, the group doesn't exist, or the
+            query returned nobody for a group which has members. An empty result for a
+            required group would remove everyone from the groups which depend on it
+        """
+        query_id = current_app.config.get('DISCOURSE_API_GROUP_MEMBERS_QUERY_FSRC')
+        if query_id is None:
+            raise ValueError(f'{self._fetch_group_member_ids.__qualname__}(): DISCOURSE_API_GROUP_MEMBERS_QUERY_FSRC '
+                             f'must be configured for community group dependencies')
+        # https://meta.discourse.org/t/run-data-explorer-queries-with-the-discourse-api/120063
+        columns, rows = self._run_query_paged(query_id, params={'group_id': str(self._group_id(groupname))})
+        if not rows:
+            if self._groupcounts[groupname]:
+                raise ValueError(f'{self._fetch_group_member_ids.__qualname__}(): group members query {query_id} '
+                                 f'returned nobody for {groupname}, which has {self._groupcounts[groupname]} members')
+            return set()
+        ndx = columns.index('user_id')
+        return {row[ndx] for row in rows}
+
+    def _meets_requirements(self, svcuser, account_in_group):
+        """check a service user against this group's required groups (#750)
+
+        A service user meets a requirement if their email is on an account in the
+        required group, or, if it's on no account, if their pending invite includes the
+        required group. One who doesn't is logged, and in a dry run printed.
+
+        :param svcuser: service user record
+        :param account_in_group: function(userid, groupname) returning whether the
+            account is a member of the group
+        :rtype: bool
+        """
+        email = self.get_email(svcuser)
+        missing = []
+        for required in self.required_groups:
+            if email in self.email2user:
+                ok = account_in_group(self.email2user[email]['user_id'], required)
+            else:
+                invite = self.invites.get(email)
+                ok = invite is not None and self._group_id(required) in self.invitegroups.get(invite['id'], [])
+            if not ok:
+                missing.append(required)
+        if missing:
+            current_app.logger.info(f'{self._meets_requirements.__qualname__}(): {self.communitygroupname}: {email} '
+                                    f'left out, not in {", ".join(missing)}')
+            if self.dryrun:
+                print(f'  [DRY RUN] {self.communitygroupname}: leave out {email}, not in {", ".join(missing)}')
+        return not missing
+
+    def filter_service_users(self, svcusers):
+        """for a full sync, drop service users who don't meet this group's required groups (#750)
+
+        import_group() then removes any of them who are already in the group.
+
+        :param svcusers: dict of service user records
+        :rtype: dict of the service user records to keep
+        """
+        if not self.required_groups:
+            return svcusers
+        members = {required: self._fetch_group_member_ids(required) for required in self.required_groups}
+        return {key: svcuser for key, svcuser in svcusers.items()
+                if self._meets_requirements(svcuser, lambda userid, required: userid in members[required])}
 
     def _fetch_invites(self):
         """fetch pending invites into self.invites (indexed by email) and their
@@ -629,6 +753,8 @@ class CommunitySyncManager(SyncManager):
             nusers += 1
         # kept separately because import_group() pops matched entries from groupusers
         self.group_userids = set(groupusers)
+        # every member, including any left out of groupusers above, for _cleanup_dependents()
+        self.group_member_ids = {member['id'] for member in all_members}
 
         # include invites targeted for our group
         for invite in self.invites.values():
@@ -656,70 +782,255 @@ class CommunitySyncManager(SyncManager):
         
     def finish_import(self):
         """finalize import process"""
-        self._apply_changes()
+        try:
+            added, _ = self._apply_changes()
+            if not self.dryrun:
+                self._purge_removals()
+            # anyone this run couldn't add to this group doesn't qualify for a restore yet
+            self._cleanup_dependents(failed_userids=set() if self.dryrun else self.add_userids - added)
 
-        # release interprocess lock to prevent multiple imports at once
-        self.lock.release()
+        finally:
+            # release interprocess lock to prevent multiple imports at once
+            self.lock.release()
 
-    def _apply_changes(self):
+    def _cleanup_dependents(self, failed_userids=frozenset()):
+        """remove people who aren't in this group after the run from the groups which require it (#750)
+
+        Checks every member of each dependent group, not just those this run removed,
+        so it also catches people added by hand, earlier drift, and dependent groups
+        with no sync of their own. A pending invite which carries a dependent group but
+        not this group has the dependent group taken off, or is deleted if no groups
+        remain.
+
+        Called after _apply_changes(). This group's membership comes from the run itself,
+        not from Discourse, so a dry run reports the same cleanup a real run makes: its
+        members less those removed plus those added, and its invites as tracked in
+        self.invitegroups, which add_user_to_group() and _apply_changes() keep up to
+        date, also in a dry run.
+
+        Each account removed is remembered, and added back once it qualifies again, see
+        _record_removals() and _restore_members().
+
+        :param failed_userids: user ids this run failed to add to this group
+        """
+        if not self.dependent_groups:
+            return
+        member_ids = (self.group_member_ids - self.remove_userids) | self.add_userids
+        for groupname in self.dependent_groups:
+            try:
+                groupid = self._group_id(groupname)
+                dependent_ids = self._fetch_group_member_ids(groupname)
+                remove_userids = dependent_ids - member_ids
+            except (DiscourseError, ValueError) as e:
+                current_app.logger.error(f'{self._cleanup_dependents.__qualname__}(): {groupname} not checked '
+                                         f'against {self.communitygroupname}: {e}')
+                continue
+            for userid in sorted(remove_userids):
+                if userid not in self.id2users:
+                    current_app.logger.error(f'{self._cleanup_dependents.__qualname__}(): user id {userid} in group '
+                                             f'{groupname} not found in user list, not removed')
+                    continue
+                current_app.logger.info(f'{self._cleanup_dependents.__qualname__}(): removing '
+                                        f'{self.id2users[userid]["username"]} from {groupname}, not in '
+                                        f'{self.communitygroupname}')
+            remove_userids = {userid for userid in remove_userids if userid in self.id2users}
+            remove_invites = set()
+            for email, invite in self.invites.items():
+                groupids = self.invitegroups.get(invite['id'], [])
+                if groupid in groupids and self.communitygroupid not in groupids:
+                    current_app.logger.info(f'{self._cleanup_dependents.__qualname__}(): removing {groupname} from '
+                                            f'the invite for {email}, not invited to {self.communitygroupname}')
+                    remove_invites.add(email)
+            _, removed = self._apply_changes(groupname=groupname, groupid=groupid, add_userids=set(),
+                                             remove_userids=remove_userids, remove_group_invites=remove_invites)
+            self._record_removals(groupname, removed)
+            try:
+                self._restore_members(groupname, groupid, dependent_ids, member_ids - failed_userids)
+            except (DiscourseError, ValueError) as e:
+                current_app.logger.error(f'{self._cleanup_dependents.__qualname__}(): {groupname} not checked '
+                                         f'for members to add back: {e}')
+
+    def _removals(self, **filters):
+        """get this interest's removal records (#750)
+
+        :param filters: CommunityGroupRemoval attributes to match
+        :rtype: list of CommunityGroupRemoval
+        """
+        g.interest = self.interest
+        localinterest = localinterest_query_params()['interest']
+        return CommunityGroupRemoval.query.filter_by(interest=localinterest, **filters).all()
+
+    def _purge_removals(self):
+        """delete removal records which mustn't lead to a restore (#750)
+
+        These are the records for this group, since a group with its own sync gets its
+        members from that sync, for groups which no longer depend on another, and those
+        older than GROUP_REMOVAL_KEEP.
+        """
+        # end the transaction open since the run started, which can be minutes, to see
+        # records a super admin deleted in the meantime
+        db.session.commit()
+        oldest = date.today() - GROUP_REMOVAL_KEEP
+        for removal in self._removals():
+            if (removal.groupname == self.communitygroupname or removal.groupname not in self.requirements
+                    or removal.removed_on < oldest):
+                current_app.logger.info(f'{self._purge_removals.__qualname__}(): forgetting {removal.username} '
+                                        f'was removed from {removal.groupname} on {removal.removed_on}')
+                db.session.delete(removal)
+        db.session.commit()
+
+    def _record_removals(self, groupname, userids):
+        """remember accounts removed from a dependent group, for _restore_members() (#750)
+
+        :param groupname: dependent group
+        :param userids: user ids which were removed, empty in a dry run
+        """
+        if not userids:
+            return
+        g.interest = self.interest
+        localinterest = localinterest_query_params()['interest']
+        # someone added back by hand and removed again already has a record
+        removals = {removal.community_user_id: removal for removal in self._removals(groupname=groupname)}
+        for userid in userids:
+            removal = removals.get(userid)
+            if not removal:
+                removal = CommunityGroupRemoval(interest=localinterest, groupname=groupname, community_user_id=userid)
+                db.session.add(removal)
+            removal.requiredgroup = self.communitygroupname
+            removal.username = self.id2users[userid]['username']
+            removal.removed_on = date.today()
+        db.session.commit()
+
+    def _restore_members(self, groupname, groupid, dependent_ids, member_ids):
+        """add accounts removed earlier back to a dependent group, if they qualify again (#750)
+
+        An account must be in every group the dependent group requires. Its record is
+        deleted once it's back in the group. If the add fails the record is kept, so the
+        next run tries again.
+
+        :param groupname: dependent group
+        :param groupid: dependent group's id
+        :param dependent_ids: user ids in the dependent group before this run's cleanup
+        :param member_ids: user ids in this group
+        """
+        # a dry run doesn't purge the old records
+        oldest = date.today() - GROUP_REMOVAL_KEEP
+        removals = {removal.community_user_id: removal for removal in self._removals(groupname=groupname)
+                    if removal.community_user_id in member_ids and removal.removed_on >= oldest}
+        qualified = set(removals)
+        for required in self.requirements[groupname] - {self.communitygroupname}:
+            if not qualified:
+                break
+            qualified &= self._fetch_group_member_ids(required)
+
+        restore = set()
+        for userid in qualified - dependent_ids:
+            if userid in self.id2users:
+                restore.add(userid)
+            else:
+                current_app.logger.error(f'{self._restore_members.__qualname__}(): user id {userid} not found in user '
+                                         f'list, not added back to {groupname}')
+        if not qualified:
+            return
+
+        if self.dryrun:
+            if restore:
+                self._skip_for_dryrun(f'restore users {sorted(self.id2users[uid]["username"] for uid in restore)}',
+                                      groupname)
+            return
+
+        added, _ = self._apply_changes(groupname=groupname, groupid=groupid, add_userids=restore,
+                                       remove_userids=set(), remove_group_invites=set())
+        for userid in added:
+            current_app.logger.info(f'{self._restore_members.__qualname__}(): added '
+                                    f'{self.id2users[userid]["username"]} back to {groupname}')
+        # including any already back in the group, e.g., added by hand
+        for userid in added | (qualified & dependent_ids):
+            db.session.delete(removals[userid])
+        db.session.commit()
+
+    def _apply_changes(self, groupname=None, groupid=None, add_userids=None, remove_userids=None,
+                       remove_group_invites=None):
         """make the Discourse writes collected in add_userids, remove_userids and
-        remove_group_invites"""
+        remove_group_invites
+
+        Each argument defaults to this group's, e.g., self.communitygroupname and
+        self.add_userids. _cleanup_dependents() passes a dependent group's.
+
+        :param groupname: group name
+        :param groupid: group id
+        :param add_userids: user ids to add to the group
+        :param remove_userids: user ids to remove from the group
+        :param remove_group_invites: emails of pending invites to take the group off
+        :rtype: (added, removed), the sets of user ids which were added and removed. A
+            write which fails is logged and left out, and both are empty in a dry run
+        """
+        added, removed = set(), set()
+        groupname = groupname or self.communitygroupname
+        groupid = groupid or self.communitygroupid
+        add_userids = self.add_userids if add_userids is None else add_userids
+        remove_userids = self.remove_userids if remove_userids is None else remove_userids
+        remove_group_invites = self.remove_group_invites if remove_group_invites is None else remove_group_invites
 
         # add users to group
-        if self.add_userids and not self._skip_for_dryrun(
-                f'add users {sorted(self.id2users[uid]["username"] for uid in self.add_userids)}'):
-            current_app.logger.debug(f'{self.finish_import.__qualname__}(): adding users {self.add_userids} to group {self.communitygroupname}')
+        if add_userids and not self._skip_for_dryrun(
+                f'add users {sorted(self.id2users[uid]["username"] for uid in add_userids)}', groupname):
+            current_app.logger.debug(f'{self.finish_import.__qualname__}(): adding users {add_userids} to group {groupname}')
             try:
                 # https://docs.discourse.org/#tag/Groups/operation/addGroupMembers
-                self.discourse.groups._(self.communitygroupid).members.json.put({
-                    'usernames': ','.join([self.id2users[uid]['username'] for uid in list(self.add_userids)])
+                self.discourse.groups._(groupid).members.json.put({
+                    'usernames': ','.join([self.id2users[uid]['username'] for uid in list(add_userids)])
                 })
+                added = set(add_userids)
             except DiscourseError as e:
-                current_app.logger.error(f'{self.finish_import.__qualname__}(): error adding users to group {self.communitygroupname}: {e}')
+                current_app.logger.error(f'{self.finish_import.__qualname__}(): error adding users to group {groupname}: {e}')
 
         # remove users from group
-        if self.remove_userids and not self._skip_for_dryrun(
-                f'remove users {sorted(self.id2users[uid]["username"] for uid in self.remove_userids)}'):
-            current_app.logger.debug(f'{self.finish_import.__qualname__}(): removing users {self.remove_userids} from group {self.communitygroupname}')
+        if remove_userids and not self._skip_for_dryrun(
+                f'remove users {sorted(self.id2users[uid]["username"] for uid in remove_userids)}', groupname):
+            current_app.logger.debug(f'{self.finish_import.__qualname__}(): removing users {remove_userids} from group {groupname}')
             try:
                 # https://docs.discourse.org/#tag/Groups/operation/removeGroupMembers
-                self.discourse.groups._(self.communitygroupid).members.json.delete({
-                    'usernames': ','.join([self.id2users[uid]['username'] for uid in list(self.remove_userids)])
+                self.discourse.groups._(groupid).members.json.delete({
+                    'usernames': ','.join([self.id2users[uid]['username'] for uid in list(remove_userids)])
                 })
+                removed = set(remove_userids)
             except DiscourseError as e:
-                current_app.logger.error(f'{self.finish_import.__qualname__}(): error removing users from group {self.communitygroupname}: {e}')
+                current_app.logger.error(f'{self.finish_import.__qualname__}(): error removing users from group {groupname}: {e}')
         
         # remove group from invites
-        if self.remove_group_invites:
-            current_app.logger.debug(f'{self.finish_import.__qualname__}(): removing group {self.communitygroupname} from invites {self.remove_group_invites}')
-            for email in self.remove_group_invites:
+        if remove_group_invites:
+            current_app.logger.debug(f'{self.finish_import.__qualname__}(): removing group {groupname} from invites {remove_group_invites}')
+            for email in remove_group_invites:
                 invite = self.invites[email]
                 invite_id = invite['id']
                 email = invite['email']
                 invite_group_ids = self.invitegroups[invite_id]
 
                 # remove this group from the invite
-                invite_group_ids.remove(self.communitygroupid)
+                invite_group_ids.remove(groupid)
 
                 # still have other groups, so update invite. An expired invite is
                 # updated rather than deleted, so the other groups' syncs renew it
                 # instead of creating a new invite, which might send an email
                 if len(invite_group_ids) != 0:
                     current_app.logger.debug(f'{self.finish_import.__qualname__}(): removing '
-                                             f'group {self.communitygroupname} from Discourse invite for email {email}')
+                                             f'group {groupname} from Discourse invite for email {email}')
                     self._update_invite(invite, invite_group_ids, renew=False,
-                                        caller=self.finish_import.__qualname__)
+                                        caller=self.finish_import.__qualname__, groupname=groupname)
 
                 # no other groups, so delete invite
                 else:
                     current_app.logger.debug(f'{self.finish_import.__qualname__}(): deleting Discourse invite for email {email} since no more groups remain')
-                    if self._skip_for_dryrun(f'delete invite {invite_id} for {email}'):
+                    if self._skip_for_dryrun(f'delete invite {invite_id} for {email}', groupname):
                         continue
                     try:
                         self.discourse.invites.json.delete({'id': invite_id})
                     except DiscourseError as e:
                         current_app.logger.error(f'{self.finish_import.__qualname__}(): error deleting Discourse invite for email {email}: {e}')
                 # TODO: do we need to update our local invite tracking info?
+
+        return added, removed
 
     def _start_new_import(self, emails):
         """fetch the Discourse state needed to add the given emails to the group
@@ -731,6 +1042,7 @@ class CommunitySyncManager(SyncManager):
         :param emails: set of emails of new service users, from get_email()
         """
         self._init_changes()
+        self._load_dependencies()
         self.id2users = {}
         self.now = datetime.now(timezone.utc)
         if getattr(self, 'communitygroupid', None) is None:
@@ -765,11 +1077,28 @@ class CommunitySyncManager(SyncManager):
     def _add_new_users(self, svcusers, counts):
         """add new service users to the group, after _start_new_import(), and make the writes
 
+        A new user who doesn't meet this group's required groups is left out (#750). The
+        account check uses the groups on the account records _start_new_import()
+        fetched, so it needs no group member query. Someone left out isn't retried by
+        the next incremental run; the next full sync adds them once they qualify.
+
         :param svcusers: service user records, one per email
         :param counts: dict whose 'added' (accounts added to the group), 'invited'
-            (invites created or given this group) and 'unchanged' (already in the group
-            or already invited to it) are incremented
+            (invites created or given this group), 'unchanged' (already in the group
+            or already invited to it) and 'excluded' (left out, not in a required group)
+            are incremented
         """
+        svcusers = list(svcusers)
+        if self.required_groups:
+            def account_in_group(userid, required):
+                # a failed account lookup is left out, see _start_new_import()
+                user = self.id2users.get(userid)
+                return user is not None and any(grp.get('id') == self._group_id(required)
+                                                for grp in user.get('groups', []))
+            kept = [svcuser for svcuser in svcusers if self._meets_requirements(svcuser, account_in_group)]
+            counts['excluded'] += len(svcusers) - len(kept)
+            svcusers = kept
+
         for svcuser in svcusers:
             groupuserkey = self.get_group_key_from_service_user(svcuser)
             if type(groupuserkey) is int:
@@ -1022,14 +1351,16 @@ class RsuClubNewMembersCommunitySyncManager(RsuClubCommunitySyncManager):
         :rtype: dict with counts 'new' (members above the stored membership_id),
             'added' (accounts added to the group), 'invited' (invites created or given
             this group), 'unchanged' (already in the group or already invited to it),
-            'initialized' (the membership_id recorded by a first run, else None), and
+            'excluded' (left out, not in a required group, #750), 'initialized' (the
+            membership_id recorded by a first run, else None), and
             'failed' (True if RunSignup failed and the failure isn't being reported yet)
         :raises RsuResponseError: RunSignup failed on a first run, a dry run, an
             after_membership_id run, or when no run has succeeded for
             RSU_FAILURE_REPORT_AFTER and that hasn't been reported yet
         """
         self.set_logging(debug, debugrequests)
-        counts = {'new': 0, 'added': 0, 'invited': 0, 'unchanged': 0, 'initialized': None, 'failed': False}
+        counts = {'new': 0, 'added': 0, 'invited': 0, 'unchanged': 0, 'excluded': 0, 'initialized': None,
+                  'failed': False}
 
         self.lock = InterProcessLock(COMMUNITY_LOCKFILE)
         self.lock.acquire()

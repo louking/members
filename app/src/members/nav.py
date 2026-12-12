@@ -223,6 +223,10 @@ def nav_menu():
                 leadership_superadmin_view(userroles, 'Email Templates', 'admin.emailtemplates', interest=g.interest)
                 leadership_superadmin_view(userroles, 'Document Templates', 'admin.doctemplates', interest=g.interest)
                 leadership_superadmin_view(userroles, 'Training Programs', 'admin.trainingprograms', interest=g.interest)
+                leadership_superadmin_view(userroles, 'Community Group Dependencies', 'admin.communitygroupdependencies',
+                                           interest=g.interest)
+                leadership_superadmin_view(userroles, 'Community Group Removals', 'admin.communitygroupremovals',
+                                           interest=g.interest)
 
             leadership_superadmin_view(userroles, 'Roles', 'userrole.roles')
             leadership_superadmin_view(userroles, 'Interests', 'userrole.interests')

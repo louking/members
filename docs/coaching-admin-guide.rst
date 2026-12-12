@@ -91,6 +91,11 @@ account is added. Otherwise the registration's email is invited. The membership 
 hours, so someone who joins the club and registers within that time gets the invite, and the full sync moves them
 to their account after the next membership update.
 
+If the program's group is listed as a dependent group in the :ref:`Community Group Dependencies view`, e.g., under
+``club-members``, only registrants who are in that group, or have a pending invite to it, are added. Anyone else
+is left out, and is removed if they're already in the group. A registrant whose club membership lapses
+is removed from the group at the next club members sync, even though they are still registered.
+
 RunSignUp registration questions
 --------------------------------
 The phone number and emergency contacts come from the race's registration questions. **membertility** finds the

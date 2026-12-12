@@ -163,7 +163,7 @@ def test_no_new_members_makes_one_rsu_call_and_no_discourse_calls(interestsetup,
 
     counts, rsu, fake = _run(monkeypatch, tmp_path, OLD_MEMBERS, _responses())
 
-    assert counts == {'new': 0, 'added': 0, 'invited': 0, 'unchanged': 0, 'initialized': None, 'failed': False}
+    assert counts == {'new': 0, 'added': 0, 'invited': 0, 'unchanged': 0, 'excluded': 0, 'initialized': None, 'failed': False}
     assert len(rsu.calls) == 1
     assert fake._calls == []
     assert state.last_membership_id == 101
@@ -265,7 +265,7 @@ def test_new_members_added_invited_or_left_alone(interestsetup, monkeypatch, tmp
 
     counts, rsu, fake = _run(monkeypatch, tmp_path, members, responses)
 
-    assert counts == {'new': 3, 'added': 1, 'invited': 1, 'unchanged': 1, 'initialized': None, 'failed': False}
+    assert counts == {'new': 3, 'added': 1, 'invited': 1, 'unchanged': 1, 'excluded': 0, 'initialized': None, 'failed': False}
     puts = [c for c in fake._calls if c[0] == f'groups.{GROUPID}.members.json' and c[1] == 'put']
     assert len(puts) == 1
     assert puts[0][2]['usernames'] == 'bob'
@@ -335,7 +335,7 @@ def test_existing_invite_already_for_group_is_unchanged(interestsetup, monkeypat
     )
     counts, rsu, fake = _run(monkeypatch, tmp_path, OLD_MEMBERS + [_member('alice@example.com', 102)], responses)
 
-    assert counts == {'new': 1, 'added': 0, 'invited': 0, 'unchanged': 1, 'initialized': None, 'failed': False}
+    assert counts == {'new': 1, 'added': 0, 'invited': 0, 'unchanged': 1, 'excluded': 0, 'initialized': None, 'failed': False}
     assert _writes(fake) == []
 
 

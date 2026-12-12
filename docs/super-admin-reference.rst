@@ -17,6 +17,86 @@ The Applications view has one entry per **loutilities** application. This should
     :align: center
 
 
+.. _Community Group Dependencies view:
+
+Community Group Dependencies view
+=================================
+**Navigation:** Super > Community Group Dependencies
+
+Lists FSRC Community groups whose members must also be in another group, e.g., training program groups which are
+only for club members. Each entry names a required group and the groups which depend on it.
+
+A member of a dependent group must be a member of the required group, or have a pending invite to it. Anyone else
+is removed:
+
+- The required group's full sync, e.g., the club members sync, removes from each dependent group everyone who
+  isn't in the required group after the sync. It checks every member of the dependent group, so it also removes
+  people added by hand, and works for dependent groups which have no sync of their own. A pending invite which
+  includes a dependent group but not the required group has the dependent group taken off.
+- Each dependent group's own sync, from a position tag or a training program, doesn't add anyone who isn't in the
+  required group, and removes them if they are already in the dependent group.
+
+Membership is checked by FSRC Community account, so a member whose tag or registration email differs from their
+club membership email still counts, as long as both emails are on the same account. A new club member who hasn't
+signed up yet counts once they are invited to the required group. Their invite then gets the dependent group too.
+
+Someone who registers for a training program before they are invited to the required group is left out of the
+program's group until the next full sync, within a few hours.
+
+There are no exceptions. Don't list a group which needs members who aren't in the required group, e.g., coaches
+who aren't club members. Put them in a group which isn't listed, such as the program's moderators group.
+
+The list starts empty, so the syncs don't change until an entry is added. Before adding an entry, ask the software
+development team to run the affected syncs as a dry run, to see who would be removed.
+
+    :Required Group:
+        the FSRC Community group, e.g., ``club-members``, whose members alone may be in the dependent groups. A
+        group can be the required group of only one entry
+
+    :Dependent Groups:
+        the FSRC Community groups whose members must also be in the required group. Must not include the required
+        group. A group listed under two entries must be in both required groups
+
+The choices for both fields come from the FSRC Community's groups, leaving out automatic groups such as trust
+levels.
+
+Someone the required group's sync removes from a dependent group is added back after they qualify again. See
+:ref:`Community Group Removals view`.
+
+.. _Community Group Removals view:
+
+Community Group Removals view
+=============================
+**Navigation:** Super > Community Group Removals
+
+Lists the people a required group's full sync has removed from a dependent group (see
+:ref:`Community Group Dependencies view`), e.g., because their club membership lapsed. When someone is back in every
+group the dependent group requires, the required group's next full sync adds them back to the dependent group and
+deletes the entry. This is for groups managed by hand. A group with its own sync, from a position tag or a training
+program, gets its members back from that sync, which deletes the group's entries.
+
+Delete an entry to keep someone from being added back, e.g., if they gave up a role while their membership was lapsed.
+Entries can't be added or changed.
+
+An entry is also deleted after a year, or if its group is no longer a dependent group. Pending invites which had a
+dependent group taken off aren't listed, and aren't restored.
+
+When a group managed by hand is first made a dependent group, everyone in it who isn't in the required group is
+removed and listed here. Any of them who joins the required group within a year is added back, unless their entry is
+deleted.
+
+    :Username:
+        the person's FSRC Community username when they were removed
+
+    :Removed From:
+        the dependent group
+
+    :Not In:
+        the required group they weren't in
+
+    :Date:
+        when they were removed
+
 .. _Email Templates view:
 
 Email Templates view

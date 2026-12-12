@@ -95,9 +95,9 @@ def syncraces_new(interest, groupname, skipemail, dry_run, after_registration_id
         elif counts['initialized'] is not None:
             print(f"{name}: first run, " + ('would record' if dry_run else 'recorded')
                   + f" highest registration id {counts['initialized']}, no registrants added")
-        elif debug or counts['added'] or counts['invited']:
+        elif debug or counts['added'] or counts['invited'] or counts['excluded']:
             print(f"{name}: new={counts['new']} added={counts['added']} "
-                  f"invited={counts['invited']} unchanged={counts['unchanged']}")
+                  f"invited={counts['invited']} unchanged={counts['unchanged']} excluded={counts['excluded']}")
 
 
 @community.command()
@@ -153,9 +153,9 @@ def syncclub_new(interest, clubid, communitygroupname, skipemail, dry_run, after
     elif counts['initialized'] is not None:
         print(f"{communitygroupname}: first run, " + ('would record' if dry_run else 'recorded')
               + f" highest membership_id {counts['initialized']}, no members added")
-    elif debug or counts['added'] or counts['invited']:
+    elif debug or counts['added'] or counts['invited'] or counts['excluded']:
         print(f"{communitygroupname}: new={counts['new']} added={counts['added']} "
-              f"invited={counts['invited']} unchanged={counts['unchanged']}")
+              f"invited={counts['invited']} unchanged={counts['unchanged']} excluded={counts['excluded']}")
 
 
 @community.command()

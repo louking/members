@@ -1407,6 +1407,73 @@ class TrainingProgram(Base):
     }
 
 
+COMMUNITYGROUP_LEN = 64
+
+class CommunityGroupDependency(Base):
+    '''
+    an FSRC Community group whose membership other groups require (#750), e.g.,
+    club-members. A member of a dependent group must also be a member of the
+    required group, or have a pending invite to it. The required group's full sync
+    removes everyone else from the dependent groups, and each dependent group's sync
+    leaves them out, see community.CommunitySyncManager. A group which depends on
+    two required groups is listed under both, and must be in both.
+    '''
+    __tablename__ = 'communitygroupdependency'
+    id                  = Column(Integer(), primary_key=True)
+    interest_id         = Column(Integer, ForeignKey('localinterest.id'))
+    interest            = relationship('LocalInterest', backref=backref('communitygroupdependencies'))
+    requiredgroup       = Column(String(COMMUNITYGROUP_LEN), nullable=False)
+    dependents          = relationship('CommunityGroupDependent', backref='dependency',
+                                       cascade='all, delete-orphan')
+    version_id          = Column(Integer, nullable=False, default=1)
+    __mapper_args__ = {
+        'version_id_col': version_id
+    }
+
+    __table_args__ = (UniqueConstraint('interest_id', 'requiredgroup',
+                                       name='uq_communitygroupdependency_interest_requiredgroup'),)
+
+
+class CommunityGroupDependent(Base):
+    '''
+    an FSRC Community group which requires membership in its CommunityGroupDependency's group (#750)
+    '''
+    __tablename__ = 'communitygroupdependent'
+    id                  = Column(Integer(), primary_key=True)
+    dependency_id       = Column(Integer, ForeignKey('communitygroupdependency.id'), nullable=False)
+    groupname           = Column(String(COMMUNITYGROUP_LEN), nullable=False)
+
+
+COMMUNITYUSERNAME_LEN = 64
+
+class CommunityGroupRemoval(Base):
+    '''
+    someone a required group's sync removed from a dependent group (#750), kept so they
+    can be added back when they qualify again, e.g., after they renew their club
+    membership. Only useful for a group managed by hand, since a group with its own
+    sync gets them back from that sync, which deletes the group's records. See
+    community.CommunitySyncManager.
+    '''
+    __tablename__ = 'communitygroupremoval'
+    id                  = Column(Integer(), primary_key=True)
+    interest_id         = Column(Integer, ForeignKey('localinterest.id'))
+    interest            = relationship('LocalInterest', backref=backref('communitygroupremovals'))
+    groupname           = Column(String(COMMUNITYGROUP_LEN), nullable=False)
+    # the group they weren't in
+    requiredgroup       = Column(String(COMMUNITYGROUP_LEN), nullable=False)
+    # FSRC Community (Discourse) user id; username is for display, as it was when removed
+    community_user_id   = Column(Integer, nullable=False)
+    username            = Column(String(COMMUNITYUSERNAME_LEN), nullable=False)
+    removed_on          = Column(Date, nullable=False)
+    version_id          = Column(Integer, nullable=False, default=1)
+    __mapper_args__ = {
+        'version_id_col': version_id
+    }
+
+    __table_args__ = (UniqueConstraint('interest_id', 'groupname', 'community_user_id',
+                                       name='uq_communitygroupremoval_interest_group_user'),)
+
+
 # supporting functions
 
 # shares the 'community-locks' Docker volume (mounted at /locks in both the 'app' and

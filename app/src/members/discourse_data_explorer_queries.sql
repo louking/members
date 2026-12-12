@@ -116,3 +116,25 @@ SELECT * from user_emails
 
 ORDER BY id
 LIMIT :page_size OFFSET (:page_num * :page_size)
+
+-- =============================================================================
+-- DISCOURSE_API_GROUP_MEMBERS_QUERY_FSRC
+-- Used by: CommunitySyncManager._fetch_group_member_ids() (community.py), for
+--   community group dependencies (#750)
+-- Purpose: the user ids in one group. The groups members REST endpoint returns
+--   50 members per call, which would use too much of the 55/minute budget for
+--   a group like club-members.
+-- Params: int :group_id -- the group's id, sent as a string like the other
+--   params; :page_size / :page_num (paged via community.run_query_paged())
+-- Returns: user_id
+-- =============================================================================
+
+-- [params]
+-- int :group_id = 0
+-- int :page_num = 0
+-- int :page_size = 1000
+
+SELECT user_id FROM group_users
+WHERE group_id = :group_id
+ORDER BY user_id
+LIMIT :page_size OFFSET (:page_num * :page_size)

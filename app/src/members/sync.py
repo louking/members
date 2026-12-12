@@ -54,6 +54,17 @@ class SyncManager(object):
         """
         pass
     
+    def filter_service_users(self, svcusers):
+        """drop service users who mustn't be in the internal group
+
+        Called after get_users_from_group(). A dropped user is treated like anyone
+        else missing from the service, so they are removed if already in the group.
+
+        :param svcusers: dict of service user records, from get_users_from_service()
+        :rtype: dict of the service user records to keep
+        """
+        return svcusers
+
     def finish_import(self):
         """finalize import process"""
         pass
@@ -68,6 +79,7 @@ class SyncManager(object):
         # download member list from external service and current group members
         svcusers = self.get_users_from_service()
         groupusers = self.get_users_from_group()
+        svcusers = self.filter_service_users(svcusers)
 
         # loop through service members
         for svcuserkey in svcusers:
