@@ -63,6 +63,12 @@ levels.
 Someone the required group's sync removes from a dependent group is added back after they qualify again. See
 :ref:`Community Group Removals view`.
 
+.. image:: images/community-group-dependencies-view.*
+    :align: center
+
+.. image:: images/community-group-dependencies-edit.*
+    :align: center
+
 .. _Community Group Removals view:
 
 Community Group Removals view
@@ -96,6 +102,9 @@ deleted.
 
     :Date:
         when they were removed
+
+.. image:: images/community-group-removals-view.*
+    :align: center
 
 .. _Email Templates view:
 
