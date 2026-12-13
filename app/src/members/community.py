@@ -1079,24 +1079,29 @@ class CommunitySyncManager(SyncManager):
 
         A new user who doesn't meet this group's required groups is left out (#750). The
         account check uses the groups on the account records _start_new_import()
-        fetched, so it needs no group member query. Someone left out isn't retried by
-        the next incremental run; the next full sync adds them once they qualify.
+        fetched, so it needs no group member query. Retrying someone left out is up to
+        the caller, see TrainingProgramCommunitySyncManager.import_new(); the next full
+        sync adds them once they qualify.
 
         :param svcusers: service user records, one per email
         :param counts: dict whose 'added' (accounts added to the group), 'invited'
             (invites created or given this group), 'unchanged' (already in the group
             or already invited to it) and 'excluded' (left out, not in a required group)
             are incremented
+        :return: list of the service user records left out
         """
         svcusers = list(svcusers)
+        leftout = []
         if self.required_groups:
             def account_in_group(userid, required):
                 # a failed account lookup is left out, see _start_new_import()
                 user = self.id2users.get(userid)
                 return user is not None and any(grp.get('id') == self._group_id(required)
                                                 for grp in user.get('groups', []))
-            kept = [svcuser for svcuser in svcusers if self._meets_requirements(svcuser, account_in_group)]
-            counts['excluded'] += len(svcusers) - len(kept)
+            kept = []
+            for svcuser in svcusers:
+                (kept if self._meets_requirements(svcuser, account_in_group) else leftout).append(svcuser)
+            counts['excluded'] += len(leftout)
             svcusers = kept
 
         for svcuser in svcusers:
@@ -1114,6 +1119,7 @@ class CommunitySyncManager(SyncManager):
                     counts['invited'] += 1
             self.add_user_to_group(svcuser, groupuserkey)
         self._apply_changes()
+        return leftout
 
     def add_user_to_group(self, svcuser, groupuserkey):
         """add user to internal group

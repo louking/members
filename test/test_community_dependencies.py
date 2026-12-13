@@ -9,7 +9,7 @@ required group's full sync removes them from the dependent group.
 
 # standard
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 # pypi
 import pytest
@@ -28,7 +28,7 @@ from members.views.admin.superadmin import communitygroupdependency_validate, co
 from loutilities.user.model import Interest
 from fakediscourse import FakeDiscourse
 from test_community_trainingprograms import programsetup, FakeRaceRsu, _participant, _open_events, \
-    _fresh_state, _member, GROUP as PROGRAMGROUP, GROUPID as PROGRAMGROUPID
+    _fresh_state, _reload_state, _member, GROUP as PROGRAMGROUP, GROUPID as PROGRAMGROUPID
 
 
 CLUB = 'club-members'
@@ -563,6 +563,86 @@ def test_incremental_syncraces_leaves_out_new_registrants(programsetup, bareapp,
     assert [b['group_ids'] for b in _writes(fake, 'invites.300', 'put')] == [f'{GROUPIDS[CLUB]},{PROGRAMGROUPID}']
     assert _writes(fake, 'invites.json', 'post') == []
     assert not [c for c in fake._calls if c[0] == f'admin.plugins.explorer.queries.{GROUPMEMBERSQUERY}.run']
+
+
+def _registered(registration_id, email, ago, **kwargs):
+    '''participant who registered the given timedelta ago'''
+    return dict(_participant(registration_id, email, **kwargs),
+                registration_date=(datetime.now() - ago).strftime('%m/%d/%Y %H:%M'))
+
+
+def _retry_setup(programsetup, bareapp, participants):
+    _program_config(bareapp)
+    _dependency(programsetup['localinterest'], CLUB, [PROGRAMGROUP])
+    now = datetime.now()
+    _fresh_state(programsetup['localinterest'], now - timedelta(days=5), now + timedelta(days=5),
+                 last_checked_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=5))
+    return FakeRaceRsu(_open_events(), participants)
+
+
+def test_incremental_syncraces_retries_someone_who_just_joined(programsetup, bareapp, monkeypatch, tmp_path):
+    '''bob joined the club and registered, and syncraces-new ran before syncclub-new. The
+    next run adds him. alice registered after him and isn't added twice'''
+    rsu = _retry_setup(programsetup, bareapp, [_registered(1002, 'bob@example.com', timedelta(minutes=3), first='Bob'),
+                                               _registered(1003, 'alice@example.com', timedelta(minutes=2))])
+    alice = {'id': 42, 'username': 'alice', 'groups': [{'id': GROUPIDS[CLUB]}]}
+    bob = {'id': 43, 'username': 'bob', 'groups': []}
+    fake = _patch(monkeypatch, tmp_path, _responses(
+        email_rows=[['alice@example.com', 42], ['bob@example.com', 43]], users={42: alice, 43: bob}), rsu=rsu)
+
+    counts = sync_new_registrants('fsrc', skipemail=True)[PROGRAMGROUP]
+    assert (counts['added'], counts['excluded'], counts['retry']) == (1, 1, 1)
+    assert _usernames(fake, PROGRAMGROUP, 'put') == {'alice'}
+    assert _reload_state().last_registration_id == 1001
+
+    # syncclub-new adds bob to club-members
+    bob['groups'] = [{'id': GROUPIDS[CLUB]}]
+    alice['groups'].append({'id': PROGRAMGROUPID})
+    fake._calls.clear()
+    counts = sync_new_registrants('fsrc', skipemail=True)[PROGRAMGROUP]
+    assert (counts['added'], counts['unchanged'], counts['excluded'], counts['retry']) == (1, 1, 0, 0)
+    assert _usernames(fake, PROGRAMGROUP, 'put') == {'bob'}
+    assert _reload_state().last_registration_id == 1003
+
+
+def test_incremental_syncraces_retries_until_invited(programsetup, bareapp, monkeypatch, tmp_path):
+    '''dave has no account. Once syncclub-new has invited him to club-members, the
+    program's group is added to that invite'''
+    rsu = _retry_setup(programsetup, bareapp, [_registered(1002, 'dave@example.com', timedelta(minutes=3))])
+    _patch(monkeypatch, tmp_path, _responses(), rsu=rsu)
+    assert sync_new_registrants('fsrc', skipemail=True)[PROGRAMGROUP]['retry'] == 1
+
+    fake = _patch(monkeypatch, tmp_path, _responses(
+        invite_rows=[[300, 'dave@example.com', None, None, 0, None]], invitegroup_rows=[[300, GROUPIDS[CLUB]]]), rsu=rsu)
+    counts = sync_new_registrants('fsrc', skipemail=True)[PROGRAMGROUP]
+    assert (counts['invited'], counts['retry']) == (1, 0)
+    assert [b['group_ids'] for b in _writes(fake, 'invites.300', 'put')] == [f'{GROUPIDS[CLUB]},{PROGRAMGROUPID}']
+    assert _reload_state().last_registration_id == 1002
+
+
+def test_incremental_syncraces_gives_up_after_an_hour(programsetup, bareapp, monkeypatch, tmp_path):
+    '''someone who registered over an hour ago, or whose registration time can't be read,
+    is left to the full sync and doesn't hold back the stored registration id'''
+    unreadable = dict(_participant(1003, 'erin@example.com'), registration_date='yesterday')
+    rsu = _retry_setup(programsetup, bareapp, [_registered(1002, 'dave@example.com', timedelta(minutes=62)),
+                                               unreadable])
+    _patch(monkeypatch, tmp_path, _responses(), rsu=rsu)
+
+    counts = sync_new_registrants('fsrc', skipemail=True)[PROGRAMGROUP]
+
+    assert (counts['excluded'], counts['retry']) == (2, 0)
+    assert _reload_state().last_registration_id == 1003
+
+
+def test_incremental_syncraces_warns_once_while_retrying(programsetup, bareapp, monkeypatch, tmp_path, caplog):
+    '''the unmatched email warning isn't repeated for someone an earlier run checked'''
+    rsu = _retry_setup(programsetup, bareapp, [_registered(1002, 'dave@example.com', timedelta(minutes=3)),
+                                               _registered(1003, 'erin@example.com', timedelta(minutes=10))])
+    _patch(monkeypatch, tmp_path, _responses(), rsu=rsu)
+    with caplog.at_level(logging.WARNING):
+        sync_new_registrants('fsrc', skipemail=True)
+    assert 'dave@example.com is on no FSRC Community account' in caplog.text
+    assert 'erin@example.com' not in caplog.text
 
 
 # ----------------------------------------------------------------------

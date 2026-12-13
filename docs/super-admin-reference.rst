@@ -40,8 +40,10 @@ Membership is checked by FSRC Community account, so a member whose tag or regist
 club membership email still counts, as long as both emails are on the same account. A new club member who hasn't
 signed up yet counts once they are invited to the required group. Their invite then gets the dependent group too.
 
-Someone who registers for a training program before they are invited to the required group is left out of the
-program's group until the next full sync, within a few hours.
+Someone who joins the club and registers for a training program right away is normally in the program's group within
+about seven minutes. If the registration is checked before they are in the required group, or invited to it, it's
+checked again every few minutes for an hour after they registered. If they qualify later than that, the next full
+sync, within a few hours, adds them.
 
 There are no exceptions. Don't list a group which needs members who aren't in the required group, e.g., coaches
 who aren't club members. Put them in a group which isn't listed, such as the program's moderators group.

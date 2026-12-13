@@ -71,7 +71,8 @@ def syncraces_new(interest, groupname, skipemail, dry_run, after_registration_id
     the latest event of the programs' race is polled, and only while its
     registration is open. New registrants are those whose registration id is above
     the highest one stored by the last run; the first run for a group only records
-    it. Never removes anyone; the full syncraces handles removals. Intended to run
+    it. A registrant left out because they aren't in a group this one requires is
+    checked again by each run for an hour after they registered. Never removes anyone; the full syncraces handles removals. Intended to run
     every few minutes via cron; prints nothing unless someone was added or invited,
     or on a first run (or with --debug), so routine runs don't generate cron mail.
     """
@@ -95,9 +96,11 @@ def syncraces_new(interest, groupname, skipemail, dry_run, after_registration_id
         elif counts['initialized'] is not None:
             print(f"{name}: first run, " + ('would record' if dry_run else 'recorded')
                   + f" highest registration id {counts['initialized']}, no registrants added")
-        elif debug or counts['added'] or counts['invited'] or counts['excluded']:
+        # someone the next run checks again isn't reported until it gives up on them
+        elif debug or counts['added'] or counts['invited'] or counts['excluded'] > counts['retry']:
             print(f"{name}: new={counts['new']} added={counts['added']} "
-                  f"invited={counts['invited']} unchanged={counts['unchanged']} excluded={counts['excluded']}")
+                  f"invited={counts['invited']} unchanged={counts['unchanged']} excluded={counts['excluded']} "
+                  f"retry={counts['retry']}")
 
 
 @community.command()

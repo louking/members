@@ -93,7 +93,8 @@ to their account after the next membership update.
 
 If the program's group is listed as a dependent group in the :ref:`Community Group Dependencies view`, e.g., under
 ``club-members``, only registrants who are in that group, or have a pending invite to it, are added. Anyone else
-is left out, and is removed if they're already in the group. A registrant whose club membership lapses
+is left out, and is removed if they're already in the group. Someone who just registered is checked again every few
+minutes for an hour, so a new club member can register right after joining. A registrant whose club membership lapses
 is removed from the group at the next club members sync, even though they are still registered.
 
 RunSignUp registration questions

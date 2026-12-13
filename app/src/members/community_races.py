@@ -53,7 +53,13 @@ REGISTRATION_REFRESH_EVERY = timedelta(days=1)
 # made just before the close isn't left to the full sync
 REGISTRATION_CLOSE_MARGIN = timedelta(hours=1)
 
-# RunSignup race times, e.g., '8/9/2026 00:01', race local time
+# syncraces-new keeps checking a registrant it left out, because they aren't in a group
+# the program's group requires (#750), for this long after they registered. Someone who
+# joins the club and registers right away may be checked before syncclub-new has added
+# them to the club members group. After this they are left to the full sync
+LEFT_OUT_RETRY_FOR = timedelta(hours=1)
+
+# RunSignup race and registration times, e.g., '8/9/2026 00:01', race local time
 RSU_RACE_TIME_FORMAT = '%m/%d/%Y %H:%M'
 
 
@@ -62,6 +68,18 @@ def _utcnow():
     :return: naive UTC now, as stored in TrainingProgramSyncState
     '''
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def registration_time(participant):
+    '''
+    :param participant: participant from RunSignup
+    :return: when they registered, naive race local time to the minute, or None if
+        RunSignup didn't give a time this can read
+    '''
+    try:
+        return datetime.strptime(participant.get('registration_date') or '', RSU_RACE_TIME_FORMAT)
+    except ValueError:
+        return None
 
 
 def fetch_race(rsu, race_id):
@@ -225,7 +243,7 @@ class TrainingProgramCommunitySyncManager(RsuUserCommunitySyncManager):
         '''
         return svcuser.get('sync_email') or normalize_email(svcuser['user']['email'])
 
-    def resolve_emails(self, participants, unmatched_level):
+    def resolve_emails(self, participants, unmatched_level, seen=()):
         '''
         pick the email to sync for each participant whose email is on no FSRC Community account
 
@@ -239,8 +257,8 @@ class TrainingProgramCommunitySyncManager(RsuUserCommunitySyncManager):
 
         :param participants: participants from RunSignup
         :param unmatched_level: log level for a participant who is invited, WARNING for
-            syncraces-new, which sees each registrant once, DEBUG for the full sync,
-            which sees them on every run
+            syncraces-new, DEBUG for the full sync, which sees them on every run
+        :param seen: registration_ids an earlier run already logged, logged at DEBUG
         '''
         localinterest = localinterest_query_params()['interest']
         ondate = date.today()
@@ -262,7 +280,7 @@ class TrainingProgramCommunitySyncManager(RsuUserCommunitySyncManager):
                 reason = f'{len(emails)} current club membership emails match'
             else:
                 reason = 'the matching club membership email is on no account either'
-            current_app.logger.log(unmatched_level,
+            current_app.logger.log(DEBUG if p['registration_id'] in seen else unmatched_level,
                                    f'{self.resolve_emails.__qualname__}(): {self.communitygroupname}: registration '
                                    f'{p["registration_id"]} email {email} is on no FSRC Community account and '
                                    f'{reason}, inviting it')
@@ -348,6 +366,11 @@ class TrainingProgramCommunitySyncManager(RsuUserCommunitySyncManager):
         Registration ids increase across RunSignup, so the stored one still works when
         the latest event changes, e.g., when the race is renewed.
 
+        Someone left out because they aren't in a group this one requires (#750) is
+        checked again by each run until LEFT_OUT_RETRY_FOR after they registered. The
+        stored registration_id is kept below theirs until then, so the registrants after
+        them are fetched again too, which changes nothing for those already added.
+
         The caller holds COMMUNITY_LOCKFILE.
 
         :param after_registration_id: use this instead of the stored registration_id,
@@ -355,7 +378,8 @@ class TrainingProgramCommunitySyncManager(RsuUserCommunitySyncManager):
             recover from a wrong stored value
         :rtype: dict with counts 'new' (registrations above the stored
             registration_id), 'added', 'invited', 'unchanged', 'excluded' (see
-            CommunitySyncManager._add_new_users()), 'initialized' (the registration_id
+            CommunitySyncManager._add_new_users()), 'retry' (how many of the excluded
+            the next run checks again), 'initialized' (the registration_id
             recorded by a first run, else None), 'closed' (True if registration isn't
             open, so the participants weren't polled) and 'failed' (True if RunSignup
             failed and the failure isn't being reported yet)
@@ -364,8 +388,8 @@ class TrainingProgramCommunitySyncManager(RsuUserCommunitySyncManager):
             RSU_FAILURE_REPORT_AFTER and that hasn't been reported yet
         :raises ValueError: see latest_event()
         '''
-        counts = {'new': 0, 'added': 0, 'invited': 0, 'unchanged': 0, 'excluded': 0, 'initialized': None,
-                  'closed': False, 'failed': False}
+        counts = {'new': 0, 'added': 0, 'invited': 0, 'unchanged': 0, 'excluded': 0, 'retry': 0,
+                  'initialized': None, 'closed': False, 'failed': False}
         state = self._state()
         manual = self.dryrun or after_registration_id is not None
         after = after_registration_id if after_registration_id is not None else (
@@ -413,11 +437,16 @@ class TrainingProgramCommunitySyncManager(RsuUserCommunitySyncManager):
             if new:
                 self._fetch_group_id()
                 self._fetch_email2user()
-                self.resolve_emails(new, WARNING)
+                self.resolve_emails(new, WARNING, seen=self._seen(new, state, now))
                 svcusers = {self.get_email(p): p for p in new}
                 counts['new'] = len(svcusers)
                 self._start_new_import(set(svcusers))
-                self._add_new_users(svcusers.values(), counts)
+                leftout = self._add_new_users(svcusers.values(), counts)
+                retry = [p['registration_id'] for p in leftout
+                         if (registered := registration_time(p)) and now - registered < LEFT_OUT_RETRY_FOR]
+                counts['retry'] = len(retry)
+                if retry:
+                    highest = min(retry) - 1
 
         # a dry run leaves the stored state alone, so it can be repeated
         if not self.dryrun:
@@ -428,6 +457,25 @@ class TrainingProgramCommunitySyncManager(RsuUserCommunitySyncManager):
             self._store(state, last_registration_id=highest, last_checked_at=_utcnow(), failure_reported_at=None,
                         **event)
         return counts
+
+    def _seen(self, participants, state, now):
+        '''
+        find participants an earlier run already checked, i.e., those fetched again
+        because someone was left out, see import_new()
+
+        Registration times are to the minute, so someone who registered in the same
+        minute as the last run counts as not seen.
+
+        :param participants: participants from RunSignup
+        :param state: TrainingProgramSyncState, or None
+        :param now: naive race local time
+        :return: set of registration_ids
+        '''
+        if state is None:
+            return set()
+        lastrun = (now - (_utcnow() - state.last_checked_at)).replace(second=0, microsecond=0)
+        return {p['registration_id'] for p in participants
+                if (registered := registration_time(p)) and registered < lastrun}
 
     def _store(self, state, **values):
         '''
