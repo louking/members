@@ -302,7 +302,7 @@ class _ReadOnlyDiscourse:
 from .sync import SyncManager
 from .helpers import get_tags_users, make_runsignup_fluent_client, rsu_get, RsuResponseError
 from .model import db, Tag, RsuClubSyncState, CommunityGroupDependency, CommunityGroupRemoval, \
-    localinterest_query_params
+    CommunityGroupLeftOut, localinterest_query_params
 
 
 def run_query_paged(discourse, query_id, params=None, page_size=1000):
@@ -544,6 +544,8 @@ class CommunitySyncManager(SyncManager):
         self.add_userids = set()
         self.remove_userids = set()
         self.remove_group_invites = set()
+        # emails left out by _meets_requirements(), saved by _record_left_out()
+        self.left_out = set()
 
     def _fetch_users(self):
         """fetch every Discourse user into self.id2users, indexed by user id"""
@@ -643,7 +645,8 @@ class CommunitySyncManager(SyncManager):
 
         A service user meets a requirement if their email is on an account in the
         required group, or, if it's on no account, if their pending invite includes the
-        required group. One who doesn't is logged, and in a dry run printed.
+        required group. One who doesn't is logged, and in a dry run printed, and their
+        email is added to self.left_out, see _record_left_out().
 
         :param svcuser: service user record
         :param account_in_group: function(userid, groupname) returning whether the
@@ -661,6 +664,7 @@ class CommunitySyncManager(SyncManager):
             if not ok:
                 missing.append(required)
         if missing:
+            self.left_out.add(email)
             current_app.logger.info(f'{self._meets_requirements.__qualname__}(): {self.communitygroupname}: {email} '
                                     f'left out, not in {", ".join(missing)}')
             if self.dryrun:
@@ -786,6 +790,7 @@ class CommunitySyncManager(SyncManager):
             added, _ = self._apply_changes()
             if not self.dryrun:
                 self._purge_removals()
+                self._record_left_out(replace=True)
             # anyone this run couldn't add to this group doesn't qualify for a restore yet
             self._cleanup_dependents(failed_userids=set() if self.dryrun else self.add_userids - added)
 
@@ -877,6 +882,30 @@ class CommunitySyncManager(SyncManager):
                 current_app.logger.info(f'{self._purge_removals.__qualname__}(): forgetting {removal.username} '
                                         f'was removed from {removal.groupname} on {removal.removed_on}')
                 db.session.delete(removal)
+        db.session.commit()
+
+    def _record_left_out(self, replace):
+        """save the emails this run left out of the group, for syncemails (#742)
+
+        See CommunityGroupLeftOut.
+
+        :param replace: True for a full sync, which checks everyone, to delete the
+            group's other entries
+        """
+        g.interest = self.interest
+        localinterest = localinterest_query_params()['interest']
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        entries = {entry.email: entry for entry in CommunityGroupLeftOut.query.filter_by(
+            interest=localinterest, groupname=self.communitygroupname).all()}
+        for email in self.left_out:
+            entry = entries.pop(email, None)
+            if not entry:
+                entry = CommunityGroupLeftOut(interest=localinterest, groupname=self.communitygroupname, email=email)
+                db.session.add(entry)
+            entry.updated_at = now
+        if replace:
+            for entry in entries.values():
+                db.session.delete(entry)
         db.session.commit()
 
     def _record_removals(self, groupname, userids):
@@ -1103,6 +1132,8 @@ class CommunitySyncManager(SyncManager):
                 (kept if self._meets_requirements(svcuser, account_in_group) else leftout).append(svcuser)
             counts['excluded'] += len(leftout)
             svcusers = kept
+            if leftout and not self.dryrun:
+                self._record_left_out(replace=False)
 
         for svcuser in svcusers:
             groupuserkey = self.get_group_key_from_service_user(svcuser)

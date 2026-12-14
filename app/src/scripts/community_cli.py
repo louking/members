@@ -13,6 +13,7 @@ from click import argument, group, option
 from scripts import catch_errors, ParameterError
 from members.community import RsuClubCommunitySyncManager, RsuClubNewMembersCommunitySyncManager, \
     DbTagCommunitySyncManager, make_discourse_client
+from members.community_emails import AlternateEmailCommunitySyncManager
 from members.community_races import sync_programs, sync_new_registrants
 from members.community_taxonomy import fetch_all, build_docx
 from members.community_events import import_events as _import_events
@@ -178,6 +179,35 @@ def synctag(interest, tagname, communitygroupname, skipemail, dry_run, debug, de
     """
     grpmgr = DbTagCommunitySyncManager(interest, tagname, communitygroupname, skipemail, dryrun=dry_run)
     grpmgr.import_group(debug=debug, debugrequests=debugrequests)
+
+
+@community.command()
+@argument('interest')
+@option('--dry-run', is_flag=True, help='Print the Discourse changes that would be made without making them')
+@option('--debug', is_flag=True, help='enable debug logging, and print a summary even when nothing was added')
+@option('--debugrequests', is_flag=True, help='enable requests debug logging')
+@with_appcontext
+@catch_errors
+def syncemails(interest, dry_run, debug, debugrequests):
+    """
+    Add accounts to the community groups they qualify for through an email they
+    added to their account, within interest [interest]. The groups come from the
+    pending invite for the address, and from what the other syncs left out because
+    of a community group dependency. Never removes anyone; the full syncs handle
+    removals. Intended to run every few minutes via cron; prints nothing unless
+    someone was added (or with --debug), so routine runs don't generate cron mail.
+    """
+    added = AlternateEmailCommunitySyncManager(interest, dryrun=dry_run).import_new(debug=debug,
+                                                                                    debugrequests=debugrequests)
+    # the query failed; already logged at ERROR
+    if added is None:
+        if debug:
+            print('FSRC Community query failed, see log')
+        return
+    for username, groupnames in added.items():
+        print(f"{username}: {'would add' if dry_run else 'added'} to {', '.join(groupnames)}")
+    if debug and not added:
+        print('no accounts to add')
 
 
 @community.command('export-taxonomy')

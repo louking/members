@@ -138,3 +138,50 @@ SELECT user_id FROM group_users
 WHERE group_id = :group_id
 ORDER BY user_id
 LIMIT :page_size OFFSET (:page_num * :page_size)
+
+-- =============================================================================
+-- DISCOURSE_API_NEW_EMAILS_QUERY_<INTEREST>
+-- Used by: community_emails.AlternateEmailCommunitySyncManager (syncemails, #742)
+-- Purpose: accounts whose emails may qualify them for more groups, in one call:
+--   those with a pending unexpired invite for one of their emails, and those with
+--   an email added or changed in the last :hours hours. Discourse doesn't redeem
+--   the invite when an address is added as an alternate email.
+-- Params: int :hours -- not sent by syncemails, so the default applies. Must be
+--   longer than the time between full syncs; :page_size / :page_num (paged via
+--   community.run_query_paged())
+-- Returns: user_id, username, email, account_groups, invite_id, invite_groups --
+--   one row for each email of each account, and for each invite if an email has
+--   more than one. The groups are comma separated names, null if none. Only active
+--   accounts are returned.
+-- =============================================================================
+
+-- [params]
+-- int :hours = 24
+-- int :page_num = 0
+-- int :page_size = 1000
+
+WITH pending AS (
+  SELECT ue.user_id, ue.email, i.id AS invite_id,
+    string_agg(g.name, ',' ORDER BY g.name) AS invite_groups
+  FROM invites i
+  JOIN user_emails ue ON lower(ue.email) = lower(i.email)
+  JOIN invited_groups ig ON ig.invite_id = i.id
+  JOIN groups g ON g.id = ig.group_id
+  WHERE i.deleted_at IS NULL AND i.invalidated_at IS NULL
+    AND i.redemption_count = 0 AND i.expires_at > now()
+  GROUP BY ue.user_id, ue.email, i.id
+)
+SELECT u.id AS user_id, u.username, ue.email,
+  (SELECT string_agg(g.name, ',' ORDER BY g.name)
+   FROM group_users gu JOIN groups g ON g.id = gu.group_id
+   WHERE gu.user_id = u.id AND NOT g.automatic) AS account_groups,
+  p.invite_id, p.invite_groups
+FROM users u
+JOIN user_emails ue ON ue.user_id = u.id
+LEFT JOIN pending p ON p.user_id = u.id AND p.email = ue.email
+WHERE u.id > 0 AND u.active AND NOT u.staged
+  AND (u.id IN (SELECT user_id FROM pending)
+       OR u.id IN (SELECT user_id FROM user_emails
+                   WHERE updated_at > now() - :hours * interval '1 hour'))
+ORDER BY u.id, ue.email, p.invite_id
+LIMIT :page_size OFFSET (:page_num * :page_size)

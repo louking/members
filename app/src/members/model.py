@@ -1474,6 +1474,31 @@ class CommunityGroupRemoval(Base):
                                        name='uq_communitygroupremoval_interest_group_user'),)
 
 
+# longest valid email address
+COMMUNITYEMAIL_LEN = 254
+
+class CommunityGroupLeftOut(Base):
+    '''
+    an email address a group's sync left out because it isn't in a group that one
+    requires (#750). It isn't invited either, so this is how
+    community_emails.AlternateEmailCommunitySyncManager finds the group when the address
+    is added to an account, or its account gets into the required group (#742). Each full
+    sync of the group replaces its entries.
+
+    There's no unique constraint, since MySQL's collation would treat addresses which
+    differ only by an accent as the same. COMMUNITY_LOCKFILE keeps writers apart.
+    '''
+    __tablename__ = 'communitygroupleftout'
+    id                  = Column(Integer(), primary_key=True)
+    interest_id         = Column(Integer, ForeignKey('localinterest.id'))
+    interest            = relationship('LocalInterest', backref=backref('communitygroupleftouts'))
+    groupname           = Column(String(COMMUNITYGROUP_LEN), nullable=False)
+    # as returned by community.normalize_email()
+    email               = Column(String(COMMUNITYEMAIL_LEN), nullable=False)
+    # naive UTC; when a sync last left the address out
+    updated_at          = Column(DateTime, nullable=False)
+
+
 # supporting functions
 
 # shares the 'community-locks' Docker volume (mounted at /locks in both the 'app' and

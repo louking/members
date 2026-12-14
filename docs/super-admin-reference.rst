@@ -45,6 +45,10 @@ about seven minutes. If the registration is checked before they are in the requi
 checked again every few minutes for an hour after they registered. If they qualify later than that, the next full
 sync, within a few hours, adds them.
 
+Someone who adds another email to their FSRC Community account, and confirms it, is normally added within about five
+minutes to the groups that email qualifies them for. For example, a leader who signed up with their membership email
+adds the address their position uses. The rule above still applies, so they must also be in the required group.
+
 There are no exceptions. Don't list a group which needs members who aren't in the required group, e.g., coaches
 who aren't club members. Put them in a group which isn't listed, such as the program's moderators group.
 
@@ -80,8 +84,9 @@ Community Group Removals view
 Lists the people a required group's full sync has removed from a dependent group (see
 :ref:`Community Group Dependencies view`), e.g., because their club membership lapsed. When someone is back in every
 group the dependent group requires, the required group's next full sync adds them back to the dependent group and
-deletes the entry. This is for groups managed by hand. A group with its own sync, from a position tag or a training
-program, gets its members back from that sync, which deletes the group's entries.
+deletes the entry. This happens within a few minutes if they got back into the required group by adding their
+membership email to their FSRC Community account. This is for groups managed by hand. A group with its own sync, from
+a position tag or a training program, gets its members back from that sync, which deletes the group's entries.
 
 Delete an entry to keep someone from being added back, e.g., if they gave up a role while their membership was lapsed.
 Entries can't be added or changed.
