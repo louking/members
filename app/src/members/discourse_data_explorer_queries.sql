@@ -103,18 +103,23 @@ LIMIT :page_size OFFSET (:page_num * :page_size)
 -- DISCOURSE_API_USER_EMAIL_QUERY_FSRC
 -- Used by: CommunitySyncManager (community.py)
 -- Purpose: map email addresses to Discourse user ids, since Discourse's own
---   user-listing REST endpoints don't return email addresses.
+--   user-listing REST endpoints don't return email addresses. Only active
+--   accounts are included, since an account which isn't active hasn't confirmed
+--   its address. Discourse redeems the address's pending invite when it does.
 -- Params: :page_size / :page_num (paged via community.run_query_paged())
--- Returns: email, user_id
+-- Returns: the user_emails columns, of which email and user_id are used
 -- =============================================================================
 
 -- [params]
 -- int :page_num = 0
 -- int :page_size = 1000
 
-SELECT * from user_emails
+SELECT ue.*
+FROM user_emails ue
+JOIN users u ON u.id = ue.user_id
+WHERE u.active
 
-ORDER BY id
+ORDER BY ue.id
 LIMIT :page_size OFFSET (:page_num * :page_size)
 
 -- =============================================================================
