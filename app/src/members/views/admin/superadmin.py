@@ -240,6 +240,10 @@ def communitygroupdependency_validate(action, formdata):
     check the required group and dependent groups are group names, the required group
     has no other row, and isn't one of its own dependent groups
 
+    An edit can't change the required group (#766): the dependent groups' syncs would
+    remove everyone not in the new group. The form disables the field on edit; this
+    refuses a request that changes it anyway
+
     :param action: editor action, e.g. 'create', 'edit'
     :param formdata: editor form data
     :return: [{'name': field, 'status': message}, ...]
@@ -258,6 +262,12 @@ def communitygroupdependency_validate(action, formdata):
         if other and str(other.id) != str(thisid):
             results.append({'name': 'requiredgroup',
                             'status': f'{required} already has a row; add these groups to that row'})
+        elif action == 'edit' and thisid:
+            stored = CommunityGroupDependency.query.filter_by(interest=localinterest(), id=thisid).one_or_none()
+            if stored and stored.requiredgroup != required:
+                results.append({'name': 'requiredgroup',
+                                'status': f'can\'t be changed from {stored.requiredgroup}; '
+                                          f'create a new row for {required}'})
 
     dependents = _dependent_names(formdata)
     if not dependents:
@@ -298,7 +308,8 @@ communitygroupdependency_view = DbCrudApiInterestsRolePermissions(
          'type': 'select2',
          'options': community_group_names,
          'opts': {'minimumResultsForSearch': 0, 'placeholder': '(select)'},
-         'fieldInfo': 'FSRC Community group, e.g., club-members, whose members alone may be in the dependent groups',
+         'fieldInfo': 'FSRC Community group, e.g., club-members, whose members alone may be in the dependent groups. '
+                      'Can\'t be changed once saved; for a different required group, create a new row',
          },
         {'data': 'dependents', 'name': 'dependents', 'label': 'Dependent Groups',
          'className': 'field_req',

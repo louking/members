@@ -57,7 +57,9 @@ development team to run the affected syncs as a dry run, to see who would be rem
 
     :Required Group:
         the FSRC Community group, e.g., ``club-members``, whose members alone may be in the dependent groups. A
-        group can be the required group of only one entry
+        group can be the required group of only one entry. It can't be changed once the entry is saved, since the
+        dependent groups' syncs would then remove everyone who isn't in the new group. For a different required
+        group, create a new entry
 
     :Dependent Groups:
         the FSRC Community groups whose members must also be in the required group. Must not include the required

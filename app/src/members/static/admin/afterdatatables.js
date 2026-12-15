@@ -712,6 +712,17 @@ function afterdatatables() {
             }
         });
 
+    // special processing for community group dependencies -- the required group can only
+    // be set on create. Changing it on an existing row would make the dependent groups'
+    // syncs remove everyone not in the new group (#766). The server also refuses the change
+    } else if (location.pathname.includes('/communitygroupdependencies')) {
+        editor.on('initCreate', function() {
+            editor.field('requiredgroup').enable();
+        });
+        editor.on('initEdit', function() {
+            editor.field('requiredgroup').disable();
+        });
+
     // special processing for award divisions -- default to the latest year found, since a
     // race can accumulate events across many seasons (see #723). Clear the Year filter to
     // see all years.

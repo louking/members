@@ -693,6 +693,19 @@ def test_validate_required_group_in_one_row_only(depsetup, bareapp):
         assert communitygroupdependency_validate('edit', _form(CLUB, 'other')) == []
 
 
+def test_validate_edit_cannot_change_required_group(depsetup, bareapp):
+    '''an edit which changes the required group is refused (#766); create sets it freely'''
+    dependency = _dependency(depsetup['localinterest'], CLUB, ['board'])
+    with bareapp.test_request_context('/'):
+        g.interest = 'fsrc'
+        request.view_args = {'thisid': str(dependency.id)}
+        assert communitygroupdependency_validate('edit', _form('train-x', 'board')) == [
+            {'name': 'requiredgroup', 'status': f"can't be changed from {CLUB}; create a new row for train-x"}]
+        assert communitygroupdependency_validate('edit', _form(CLUB, 'board, train-x')) == []
+        request.view_args = {}
+        assert communitygroupdependency_validate('create', _form('train-x', 'board')) == []
+
+
 def test_picker_get_and_set(depsetup):
     dependency = _dependency(depsetup['localinterest'], CLUB, ['train-x', 'Other'])
     picker = DependentGroupsPicker()
