@@ -7,6 +7,7 @@ from datetime import date
 from re import match
 
 # pypi
+from sqlalchemy.exc import NoResultFound
 from flask import g, url_for, request
 from flask_security import current_user
 from slugify import slugify
@@ -1129,12 +1130,22 @@ history_formfields = 'rowid,interest_id,member,position,task,completion,update_t
 history_dbmapping = dict(zip(history_dbattrs, history_formfields))
 history_formmapping = dict(zip(history_formfields, history_dbattrs))
 
-history_formmapping['member'] = lambda tc: localuser2user(tc.user_id).name
+def history_localuser_name(localuserid):
+    '''return localuser name for history display, tolerating stale or empty references'''
+    if localuserid is None:
+        return ''
+    try:
+        return localuser2user(localuserid).name
+    except NoResultFound:
+        # task completion history outlives deleted members; show the stale id
+        return f'(unknown local user {localuserid})'
+
+history_formmapping['member'] = lambda tc: history_localuser_name(tc.user_id)
 history_formmapping['position'] = lambda tc: tc.position.position if tc.position else ""
 history_formmapping['task'] = lambda tc: tc.task.task if tc.task else ""
 history_formmapping['completion'] = lambda tc: dtrender.dt2asc(tc.completion)
 history_formmapping['update_time'] = lambda tc: dttimerender.dt2asc(tc.update_time)
-history_formmapping['updated_by'] = lambda tc: localuser2user(tc.updated_by).name
+history_formmapping['updated_by'] = lambda tc: history_localuser_name(tc.updated_by)
 history_formmapping['addlfields'] = lambda tc: history_addlfields(tc, tc.task)
 
 history_filters = filtercontainerdiv()
